@@ -4,14 +4,17 @@ import React, { useEffect, useMemo, useState } from "react";
 import { signIn, signOut, useSession } from "next-auth/react";
 import {
   Calendar as CalendarIcon,
+  CalendarDays,
   Camera,
   Check,
   ChevronLeft,
   ChevronRight,
   Clock,
+  FileSpreadsheet,
   KeyRound,
   LogIn,
   LogOut,
+  Pencil,
   Plus,
   RefreshCw,
   Settings,
@@ -31,11 +34,6 @@ import {
   ShiftEntry,
   ShiftSymbolMaster,
 } from "@/types/shift";
-import {
-  SAMPLE_PRESETS,
-  SampleTemplateType,
-  renderSampleScheduleCanvas,
-} from "@/lib/sampleSchedules";
 
 type TabType = "calendar" | "upload" | "symbols" | "family";
 
@@ -64,11 +62,15 @@ export default function HomePage() {
   const [showApiKeyModal, setShowApiKeyModal] = useState(false);
   const [geminiApiKey, setGeminiApiKey] = useState("");
 
-  // 画像アップロード＆AI抽出ステート
-  const [uploadedImage, setUploadedImage] = useState<string | null>(null);
-  const [uploadedMimeType, setUploadedMimeType] = useState<string>("image/png");
+  // 画像アップロード＆AI抽出ステート（勤務表と担当表の2スロット）
+  const [dailyImage, setDailyImage] = useState<string | null>(null);
+  const [dailyMimeType, setDailyMimeType] = useState<string>("image/png");
+  const [weeklyImage, setWeeklyImage] = useState<string | null>(null);
+  const [weeklyMimeType, setWeeklyMimeType] = useState<string>("image/png");
   const [targetPersonHint, setTargetPersonHint] = useState<string>("");
-  const [analyzing, setAnalyzing] = useState(false);
+  const [analyzingKind, setAnalyzingKind] = useState<"daily" | "weekly" | null>(
+    null
+  );
   const [analyzeError, setAnalyzeError] = useState<string | null>(null);
 
   // AIまたはサンプルから抽出された結果
@@ -94,12 +96,13 @@ export default function HomePage() {
   const [manualEndTime, setManualEndTime] = useState<string>("17:30");
   const [manualIsOff, setManualIsOff] = useState<boolean>(false);
 
-  // 家族メンバー追加フォーム
+  // 家族メンバー追加・編集フォーム
   const [newMemberName, setNewMemberName] = useState("");
   const [newMemberEmail, setNewMemberEmail] = useState("");
   const [newMemberRole, setNewMemberRole] = useState("");
   const [newMemberTargetName, setNewMemberTargetName] = useState("");
   const [newMemberColor, setNewMemberColor] = useState("#2563eb");
+  const [editingMember, setEditingMember] = useState<FamilyMember | null>(null);
 
   useEffect(() => {
     const savedKey = localStorage.getItem("SHIFT_APP_GEMINI_KEY") || "";
@@ -123,6 +126,9 @@ export default function HomePage() {
       if (data.members?.length > 0) {
         setTargetFamilyMemberId(data.members[0].id);
         setManualMemberId(data.members[0].id);
+        if (data.members[0].defaultTargetName) {
+          setTargetPersonHint((prev) => prev || data.members[0].defaultTargetName);
+        }
       }
     } catch (e) {
       console.error(e);
@@ -184,65 +190,49 @@ export default function HomePage() {
     );
   };
 
-  // 画像ファイルの選択
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  // 画像ファイルの選択（勤務表 / 担当表）
+  const handleFileUpload = (
+    kind: "daily" | "weekly",
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    setUploadedMimeType(file.type || "image/png");
+    const mime = file.type || "image/png";
     const reader = new FileReader();
     reader.onload = () => {
-      setUploadedImage(reader.result as string);
+      const dataUrl = reader.result as string;
+      if (kind === "daily") {
+        setDailyImage(dataUrl);
+        setDailyMimeType(mime);
+      } else {
+        setWeeklyImage(dataUrl);
+        setWeeklyMimeType(mime);
+      }
       setExtractedResult(null);
       setAnalyzeError(null);
     };
     reader.readAsDataURL(file);
   };
 
-  // サンプル勤務表画像を生成してセット
-  const handleLoadSampleImage = (
-    presetType: SampleTemplateType,
-    autoExtractMock: boolean
-  ) => {
-    const preset = SAMPLE_PRESETS.find((p) => p.id === presetType)!;
-    const { dataUrl, mockExtracted } = renderSampleScheduleCanvas(
-      presetType,
-      currentYearMonth
-    );
-    setUploadedImage(dataUrl);
-    setUploadedMimeType("image/png");
-    setTargetPersonHint(preset.defaultPersonName);
-    setAnalyzeError(null);
+  // Gemini APIによる画像解析（勤務表 / 担当表）
+  const handleAnalyzeWithGemini = async (kind: "daily" | "weekly") => {
+    const imageBase64 = kind === "daily" ? dailyImage : weeklyImage;
+    const mimeType = kind === "daily" ? dailyMimeType : weeklyMimeType;
+    if (!imageBase64) return;
 
-    if (autoExtractMock) {
-      setExtractedResult(mockExtracted);
-      setSelectedExtractedPersonName(preset.defaultPersonName);
-      setTargetFamilyMemberId(preset.targetMemberId);
-      showToast(
-        `「${preset.title}」からスタッフ${mockExtracted.detectedPeople.length}名のシフトを検出しました！`
-      );
-    } else {
-      setExtractedResult(null);
-      showToast(
-        `サンプル勤務表画像を生成しました。「Gemini AIで画像を解析する」ボタンでAI OCRを実行できます。`
-      );
-    }
-  };
-
-  // Gemini APIによる画像解析
-  const handleAnalyzeWithGemini = async () => {
-    if (!uploadedImage) return;
-    setAnalyzing(true);
+    setAnalyzingKind(kind);
     setAnalyzeError(null);
     try {
       const res = await fetch("/api/analyze-shift", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          imageBase64: uploadedImage,
-          mimeType: uploadedMimeType,
+          imageBase64,
+          mimeType,
           yearMonth: currentYearMonth,
           customApiKey: geminiApiKey,
           targetPersonHint,
+          scheduleKind: kind,
         }),
       });
       const data = await res.json();
@@ -251,9 +241,15 @@ export default function HomePage() {
         return;
       }
       const result: ExtractedScheduleResult = data.result;
-      setExtractedResult(result);
+      // 出典名を明確にして勤務表と担当表が同日共存できるようにする
+      const normalizedTitle =
+        result.workplaceTitle ||
+        (kind === "weekly" ? "週ごとの担当表" : "勤務予定表");
+      setExtractedResult({
+        ...result,
+        workplaceTitle: normalizedTitle,
+      });
       if (result.detectedPeople && result.detectedPeople.length > 0) {
-        // ヒントに一致する人がいれば優先選択
         const hintMatch = targetPersonHint
           ? result.detectedPeople.find((p) =>
               p.name
@@ -265,7 +261,9 @@ export default function HomePage() {
           hintMatch ? hintMatch.name : result.detectedPeople[0].name
         );
         showToast(
-          `Gemini AIが勤務表から ${result.detectedPeople.length} 名のスタッフを検出しました！`
+          `Gemini AIが${
+            kind === "weekly" ? "担当表" : "勤務表"
+          }から ${result.detectedPeople.length} 名のスタッフを検出しました！`
         );
       } else {
         setAnalyzeError("画像からスタッフ名やシフトを読み取れませんでした。");
@@ -273,7 +271,7 @@ export default function HomePage() {
     } catch (err: any) {
       setAnalyzeError(err.message || "通信エラーが発生しました");
     } finally {
-      setAnalyzing(false);
+      setAnalyzingKind(null);
     }
   };
 
@@ -317,11 +315,20 @@ export default function HomePage() {
       const data = await res.json();
       if (data.db) {
         setDb(data.db);
+        // 抽出した勤務表の年月（例: "2026-12"）にカレンダー表示を自動移動
+        if (
+          extractedResult?.yearMonth &&
+          /^\d{4}-\d{2}$/.test(extractedResult.yearMonth)
+        ) {
+          setCurrentYearMonth(extractedResult.yearMonth);
+        } else if (payload[0]?.date && /^\d{4}-\d{2}/.test(payload[0].date)) {
+          setCurrentYearMonth(payload[0].date.slice(0, 7));
+        }
         const memberName =
           data.db.members.find((m: FamilyMember) => m.id === targetFamilyMemberId)
             ?.name || "メンバー";
         showToast(
-          `${memberName} のシフト（${payload.length}日分）を家族共通カレンダーに反映しました！`
+          `${memberName} のシフト（${payload.length}件）を家族共通カレンダーに反映しました！`
         );
         setActiveTab("calendar");
       }
@@ -420,6 +427,50 @@ export default function HomePage() {
       setNewMemberRole("");
       setNewMemberTargetName("");
       showToast("家族メンバーを追加しました！");
+    }
+  };
+
+  // 家族メンバー編集保存
+  const handleUpdateFamilyMember = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingMember || !editingMember.name.trim()) return;
+    const res = await fetch("/api/state", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "saveMember",
+        member: editingMember,
+      }),
+    });
+    const data = await res.json();
+    if (data.db) {
+      setDb(data.db);
+      setEditingMember(null);
+      showToast("アカウント情報を更新しました！");
+    }
+  };
+
+  // 家族メンバー削除
+  const handleDeleteFamilyMember = async (member: FamilyMember) => {
+    if (!db || db.members.length <= 1) {
+      showToast("最後の1人のアカウントは削除できません");
+      return;
+    }
+    const res = await fetch("/api/state", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "deleteMember",
+        memberId: member.id,
+      }),
+    });
+    const data = await res.json();
+    if (data.db) {
+      setDb(data.db);
+      if (targetFamilyMemberId === member.id && data.db.members[0]) {
+        setTargetFamilyMemberId(data.db.members[0].id);
+      }
+      showToast(`${member.name} を削除しました`);
     }
   };
 
@@ -748,146 +799,167 @@ export default function HomePage() {
         {/* ======================== TAB 2: 勤務表画像からシフト取り込み ======================== */}
         {activeTab === "upload" && (
           <div className="grid gap-6 lg:grid-cols-12">
-            {/* 左カラム: 画像アップロード & 異種フォーマットのサンプル勤務表ワンクリック生成 */}
+            {/* 左カラム: 勤務表（日別）＆担当表（週別）の2スロットアップロード */}
             <div className="space-y-5 lg:col-span-5">
-              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
-                  <Upload className="h-5 w-5 text-blue-600" />
-                  <span>1. 勤務表の画像をアップロード</span>
-                </h2>
+              {/* 共通：抽出したい人物名ヒント */}
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                <label className="block text-xs font-bold text-slate-700">
+                  抽出したい人の名前（任意・空欄でも全員自動検出）
+                </label>
+                <input
+                  type="text"
+                  value={targetPersonHint}
+                  onChange={(e) => setTargetPersonHint(e.target.value)}
+                  placeholder="例: 阿部"
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+                />
+              </div>
+
+              {/* カードA: 勤務表（日別シフト） */}
+              <div className="rounded-2xl border border-blue-200 bg-white p-5 shadow-sm">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                    <CalendarDays className="h-5 w-5 text-blue-600" />
+                    <span>1A. 勤務表（日別シフト）をアップ</span>
+                  </h2>
+                  <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-[10px] font-bold text-blue-700">
+                    当直・早番・日勤など
+                  </span>
+                </div>
                 <p className="mt-1 text-xs text-slate-500">
-                  病院の記号マトリクス表、店舗の時間帯シフト表、カフェのバイト表など、どんな形式の勤務表画像でも対応しています。
+                  カレンダー型・マトリクス型・時間帯記載などの日別勤務予定表をアップロードします。
                 </p>
 
-                {/* ファイル選択ボックス */}
-                <label className="mt-4 flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-blue-300 bg-blue-50/40 p-6 text-center transition hover:bg-blue-50">
-                  <Camera className="h-8 w-8 text-blue-600" />
-                  <span className="mt-2 text-sm font-semibold text-blue-700">
-                    スマホで撮影した勤務表・スクショを選択
-                  </span>
-                  <span className="mt-1 text-xs text-slate-500">
-                    PNG / JPG / WebP 対応
+                <label className="mt-3 flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-blue-300 bg-blue-50/40 p-4 text-center transition hover:bg-blue-50">
+                  <Camera className="h-6 w-6 text-blue-600" />
+                  <span className="mt-1.5 text-xs font-semibold text-blue-700">
+                    勤務表の画像を選択（PNG / JPG）
                   </span>
                   <input
                     type="file"
                     accept="image/*"
-                    onChange={handleFileUpload}
+                    onChange={(e) => handleFileUpload("daily", e)}
                     className="hidden"
                   />
                 </label>
 
-                {/* 抽出したい人物名のヒント（任意） */}
-                <div className="mt-4">
-                  <label className="block text-xs font-semibold text-slate-700">
-                    抽出したい人の名前（任意・空欄でも全員自動検出します）
-                  </label>
-                  <input
-                    type="text"
-                    value={targetPersonHint}
-                    onChange={(e) => setTargetPersonHint(e.target.value)}
-                    placeholder="例: 佐藤 健太"
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
-                  />
-                </div>
-
-                {/* アップロード済み画像のプレビューと解析実行ボタン */}
-                {uploadedImage && (
-                  <div className="mt-4 space-y-3">
-                    <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
+                {dailyImage && (
+                  <div className="mt-3 space-y-2.5">
+                    <div className="relative overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
                       <img
-                        src={uploadedImage}
+                        src={dailyImage}
                         alt="アップロードされた勤務表"
-                        className="max-h-60 w-full object-contain"
+                        className="max-h-48 w-full object-contain"
                       />
+                      <button
+                        onClick={() => setDailyImage(null)}
+                        className="absolute right-2 top-2 rounded-full bg-slate-900/70 p-1 text-white hover:bg-slate-900"
+                        title="画像をクリア"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
                     </div>
 
                     <button
-                      onClick={handleAnalyzeWithGemini}
-                      disabled={analyzing}
-                      className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 px-4 py-3 text-sm font-bold text-white shadow-md hover:from-blue-700 hover:to-indigo-700 disabled:opacity-50"
+                      onClick={() => handleAnalyzeWithGemini("daily")}
+                      disabled={analyzingKind !== null}
+                      className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 px-4 py-2.5 text-xs font-bold text-white shadow-md hover:from-blue-700 hover:to-indigo-700 disabled:opacity-50"
                     >
-                      {analyzing ? (
+                      {analyzingKind === "daily" ? (
                         <>
                           <RefreshCw className="h-4 w-4 animate-spin" />
-                          <span>Gemini AIで勤務表を解析中...</span>
+                          <span>勤務表をAI解析中...</span>
                         </>
                       ) : (
                         <>
                           <Sparkles className="h-4 w-4" />
-                          <span>Gemini AIで画像を解析してスタッフを検出</span>
+                          <span>この勤務表をGemini AIで解析する</span>
                         </>
                       )}
                     </button>
                   </div>
                 )}
+              </div>
 
-                {analyzeError && (
-                  <div className="mt-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
-                    <p className="font-semibold">{analyzeError}</p>
-                    <div className="mt-2 flex flex-wrap gap-2">
+              {/* カードB: 担当表（週ごとの業務担当） */}
+              <div className="rounded-2xl border border-emerald-200 bg-white p-5 shadow-sm">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                    <FileSpreadsheet className="h-5 w-5 text-emerald-600" />
+                    <span>1B. 担当表（週ごとの担当）をアップ</span>
+                  </h2>
+                  <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10px] font-bold text-emerald-700">
+                    保守・HBO・カテ等
+                  </span>
+                </div>
+                <p className="mt-1 text-xs text-slate-500">
+                  週ごとの業務担当表をアップロードします。上の勤務表と同じ日にも消えずに両方表示できます。
+                </p>
+
+                <label className="mt-3 flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-emerald-300 bg-emerald-50/40 p-4 text-center transition hover:bg-emerald-50">
+                  <Upload className="h-6 w-6 text-emerald-600" />
+                  <span className="mt-1.5 text-xs font-semibold text-emerald-700">
+                    週ごとの担当表の画像を選択（PNG / JPG）
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => handleFileUpload("weekly", e)}
+                    className="hidden"
+                  />
+                </label>
+
+                {weeklyImage && (
+                  <div className="mt-3 space-y-2.5">
+                    <div className="relative overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
+                      <img
+                        src={weeklyImage}
+                        alt="アップロードされた担当表"
+                        className="max-h-48 w-full object-contain"
+                      />
                       <button
-                        onClick={() => setShowApiKeyModal(true)}
-                        className="rounded-lg bg-amber-700 px-3 py-1.5 font-semibold text-white hover:bg-amber-800"
+                        onClick={() => setWeeklyImage(null)}
+                        className="absolute right-2 top-2 rounded-full bg-slate-900/70 p-1 text-white hover:bg-slate-900"
+                        title="画像をクリア"
                       >
-                        Gemini APIキーを設定する
+                        <X className="h-3.5 w-3.5" />
                       </button>
                     </div>
+
+                    <button
+                      onClick={() => handleAnalyzeWithGemini("weekly")}
+                      disabled={analyzingKind !== null}
+                      className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 px-4 py-2.5 text-xs font-bold text-white shadow-md hover:from-emerald-700 hover:to-teal-700 disabled:opacity-50"
+                    >
+                      {analyzingKind === "weekly" ? (
+                        <>
+                          <RefreshCw className="h-4 w-4 animate-spin" />
+                          <span>担当表をAI解析中...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Sparkles className="h-4 w-4" />
+                          <span>この担当表をGemini AIで解析する</span>
+                        </>
+                      )}
+                    </button>
                   </div>
                 )}
               </div>
 
-              {/* 異なる3種類の勤務表サンプル画像ジェネレーター */}
-              <div className="rounded-2xl border border-indigo-200 bg-indigo-50/50 p-5">
-                <div className="flex items-center gap-2">
-                  <Sparkles className="h-4 w-4 text-indigo-600" />
-                  <h3 className="text-sm font-bold text-indigo-950">
-                    すぐ試せる！異なる3種類の勤務表サンプル画像
-                  </h3>
-                </div>
-                <p className="mt-1 text-xs text-indigo-800">
-                  手元に勤務表の画像がなくても、形式の異なる3種類のリアルな勤務表PNG画像をその場で生成してテストできます。
-                </p>
-
-                <div className="mt-3 space-y-2.5">
-                  {SAMPLE_PRESETS.map((preset) => (
-                    <div
-                      key={preset.id}
-                      className="rounded-xl border border-indigo-200/80 bg-white p-3 shadow-2xs"
+              {analyzeError && (
+                <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
+                  <p className="font-semibold">{analyzeError}</p>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    <button
+                      onClick={() => setShowApiKeyModal(true)}
+                      className="rounded-lg bg-amber-700 px-3 py-1.5 font-semibold text-white hover:bg-amber-800"
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="rounded-md bg-indigo-100 px-2 py-0.5 text-[10px] font-bold text-indigo-700">
-                          {preset.badge}
-                        </span>
-                        <span className="text-[11px] font-medium text-slate-500">
-                          対象例: {preset.defaultPersonName}
-                        </span>
-                      </div>
-                      <div className="mt-1 text-xs font-bold text-slate-900">
-                        {preset.title}
-                      </div>
-                      <p className="mt-0.5 text-[11px] text-slate-600">
-                        {preset.subtitle}
-                      </p>
-                      <div className="mt-2.5 flex flex-wrap gap-2">
-                        <button
-                          onClick={() => handleLoadSampleImage(preset.id, true)}
-                          className="flex-1 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
-                        >
-                          画像生成＆即座に抽出結果を見る
-                        </button>
-                        <button
-                          onClick={() =>
-                            handleLoadSampleImage(preset.id, false)
-                          }
-                          className="rounded-lg border border-indigo-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-50"
-                        >
-                          画像のみセット(Gemini API用)
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+                      Gemini APIキーを設定する
+                    </button>
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
 
             {/* 右カラム: 任意の人の選択・シフトプレビュー編集・カレンダー反映 */}
@@ -904,7 +976,7 @@ export default function HomePage() {
                   <div className="mt-6 flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50 py-16 text-center">
                     <Users className="h-10 w-10 text-slate-400" />
                     <p className="mt-3 text-sm font-semibold text-slate-700">
-                      左側から勤務表画像をアップロードするか、サンプル勤務表を選択してください
+                      左側から勤務表の画像をアップロードしてAI解析を実行してください
                     </p>
                     <p className="mt-1 max-w-md text-xs text-slate-500">
                       表の中に複数人のスタッフが載っていても、AIが全員の名前をリストアップし、タップ1つで任意の人のシフトだけを抜き出せます。
@@ -1317,22 +1389,24 @@ export default function HomePage() {
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-1.5">
                         <button
-                          onClick={() =>
-                            signIn("family-mock-google", {
-                              memberId: member.id,
-                              redirect: false,
-                            }).then(() =>
-                              showToast(
-                                `${member.name} (${member.email}) としてログインしました`
-                              )
-                            )
-                          }
-                          className="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100"
+                          onClick={() => setEditingMember({ ...member })}
+                          className="flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                          title="アカウントを編集"
                         >
-                          このアカウントでログイン体験
+                          <Pencil className="h-3.5 w-3.5 text-blue-600" />
+                          <span>編集</span>
                         </button>
+                        {db.members.length > 1 && (
+                          <button
+                            onClick={() => handleDeleteFamilyMember(member)}
+                            className="flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50"
+                            title="アカウントを削除"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -1642,7 +1716,7 @@ export default function HomePage() {
                 GEMINI_API_KEY
               </code>{" "}
               を入力すると、お手持ちのあらゆる勤務表写真・スクリーンショットを
-              Gemini 2.5 Flash で実画像OCR解析できます。
+              Gemini 3.8 Flash で実画像OCR解析できます。
             </p>
             <input
               type="password"
@@ -1660,7 +1734,9 @@ export default function HomePage() {
               </button>
               <button
                 onClick={() => {
-                  localStorage.setItem("SHIFT_APP_GEMINI_KEY", geminiApiKey);
+                  const trimmed = geminiApiKey.trim();
+                  setGeminiApiKey(trimmed);
+                  localStorage.setItem("SHIFT_APP_GEMINI_KEY", trimmed);
                   setShowApiKeyModal(false);
                   showToast("Gemini APIキーをブラウザに保存しました");
                 }}
@@ -1734,6 +1810,125 @@ export default function HomePage() {
                 </button>
               ))}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* ======================== モーダル4: 家族アカウント編集 ======================== */}
+      {editingMember && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <h3 className="text-base font-bold text-slate-900">
+                アカウント情報の編集
+              </h3>
+              <button
+                onClick={() => setEditingMember(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleUpdateFamilyMember} className="mt-4 space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">
+                  表示名
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editingMember.name}
+                  onChange={(e) =>
+                    setEditingMember({ ...editingMember, name: e.target.value })
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">
+                  勤務表・担当表に書かれている氏名
+                </label>
+                <input
+                  type="text"
+                  value={editingMember.defaultTargetName || ""}
+                  onChange={(e) =>
+                    setEditingMember({
+                      ...editingMember,
+                      defaultTargetName: e.target.value,
+                    })
+                  }
+                  placeholder="例: 阿部"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">
+                  Googleメールアドレス
+                </label>
+                <input
+                  type="email"
+                  value={editingMember.email}
+                  onChange={(e) =>
+                    setEditingMember({
+                      ...editingMember,
+                      email: e.target.value,
+                    })
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="grid grid-cols-3 gap-3">
+                <div className="col-span-2">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    職場・役割メモ
+                  </label>
+                  <input
+                    type="text"
+                    value={editingMember.roleLabel}
+                    onChange={(e) =>
+                      setEditingMember({
+                        ...editingMember,
+                        roleLabel: e.target.value,
+                      })
+                    }
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">
+                    テーマ色
+                  </label>
+                  <input
+                    type="color"
+                    value={editingMember.color}
+                    onChange={(e) =>
+                      setEditingMember({
+                        ...editingMember,
+                        color: e.target.value,
+                      })
+                    }
+                    className="mt-1 h-9 w-full cursor-pointer rounded-lg border border-slate-300 bg-white"
+                  />
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-3">
+                <button
+                  type="button"
+                  onClick={() => setEditingMember(null)}
+                  className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600"
+                >
+                  キャンセル
+                </button>
+                <button
+                  type="submit"
+                  className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-700"
+                >
+                  変更を保存する
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

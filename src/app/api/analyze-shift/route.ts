@@ -12,14 +12,28 @@ function applySymbolMaster(
   masters: ShiftSymbolMaster[]
 ) {
   const cleaned = rawText.trim();
+  const baseLabel = (aiLabel || cleaned).trim();
+  // 完全一致、またはカッコ付き表記（例: "OPE早 (HBO)" → "OPE早"）の前方一致でマスタ照合
+  const baseWithoutParen = baseLabel.replace(/\s*[（(][^）)]*[）)]\s*/g, "").trim();
   const matched = masters.find(
-    (m) => m.symbol === cleaned || m.label === cleaned
+    (m) =>
+      m.symbol === cleaned ||
+      m.label === cleaned ||
+      m.symbol === baseLabel ||
+      m.label === baseLabel ||
+      m.symbol === baseWithoutParen ||
+      m.label === baseWithoutParen
   );
   if (matched) {
+    // カッコ付きの補足情報（例: "(HBO)", "(カテ)"）があればラベルに残す
+    const parenMatch = baseLabel.match(/[（(][^）)]+[）)]/) || cleaned.match(/[（(][^）)]+[）)]/);
+    const finalLabel = parenMatch
+      ? `${matched.label}${parenMatch[0]}`
+      : matched.label;
     return {
-      normalizedLabel: matched.label,
-      startTime: matched.startTime,
-      endTime: matched.endTime,
+      normalizedLabel: finalLabel,
+      startTime: aiStart || matched.startTime,
+      endTime: aiEnd || matched.endTime,
       isOff: matched.isOff,
     };
   }
@@ -40,10 +54,11 @@ export async function POST(request: Request) {
       yearMonth,
       customApiKey,
       targetPersonHint,
+      scheduleKind,
     } = body;
 
     const db = getDb();
-    const apiKey = customApiKey || process.env.GEMINI_API_KEY;
+    const apiKey = (customApiKey || process.env.GEMINI_API_KEY || "").trim();
 
     if (!imageBase64) {
       return NextResponse.json(
@@ -56,7 +71,7 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           error:
-            "GEMINI_API_KEY が設定されていません。画面右上の「API設定」からGemini APIキーを入力するか、.env.local に GEMINI_API_KEY を設定してください。（キーなしでも「AIデモ読み取りを試す」ボタンで動作確認が可能です）",
+            "GEMINI_API_KEY が設定されていません。画面右上の「Gemini API設定」からGemini APIキーを入力するか、.env.local に GEMINI_API_KEY を設定してください。",
           missingApiKey: true,
         },
         { status: 400 }
@@ -74,124 +89,273 @@ export async function POST(request: Request) {
       )
       .join(", ");
 
+    const targetPersonRule = targetPersonHint
+      ? `最重要ターゲット人物: 「${targetPersonHint}」
+   ※ 画像の中から「${targetPersonHint}」（カッコ付き表記や赤枠・色付き強調セル、休み希望欄の小さな文字も含む）の全日付・全担当シフトを最優先で1つも漏らさず正確に抽出してください。
+   ※ さらに表に登場する他の主なスタッフについても可能な限り detectedPeople に含めてください。`
+      : `表に登場するスタッフ全員を detectedPeople に含めてください（ユーザーが後から誰のシフトか選択できるようにするため）。`;
+
+    const kindHint =
+      scheduleKind === "weekly"
+        ? "【アップロード種別指定】この画像は「週ごとの業務担当表（パターン3）」としてアップロードされました。週の日付範囲（date〜endDate）として正確に抽出してください。"
+        : scheduleKind === "daily"
+        ? "【アップロード種別指定】この画像は「日別の勤務予定表（パターン1・2・4）」としてアップロードされました。各日のシフトを正確に抽出してください。"
+        : "";
+
     const prompt = `
-あなたは日本のあらゆる職場の勤務表・シフト表（病院・介護施設の縦横マトリクス表、店舗の時間帯バー、Excel印刷物、手書きシフト表、スマホのスクリーンショットなど）を高精度に読み取るAIアシスタントです。
+あなたは日本のあらゆる職場の勤務表・シフト表を高精度に読み取る専門AIアシスタントです。
+${kindHint}
 
-以下の勤務表の画像を解析し、画像に記載されているスタッフ全員の名前と、各スタッフの日付ごとのシフト情報を抽出してください。
+【対応すべき勤務表レイアウトの種類】
+この画像は以下のいずれか（または複合型）のレイアウトです。まず画像の構造を正しく判別してから抽出してください。
 
-【解析の前提条件】
-1. 対象年月: ${yearMonth || "画像から読み取れる年月（不明な場合は現在の年月）"} (YYYY-MM形式)
-2. もし特定の人物のヒント「${targetPersonHint || "特になし"}」があればその人物を漏らさず含めつつ、表に載っている他のスタッフも可能な限り全員 detectedPeople に含めてください（ユーザーが後から誰のシフトか選択できるようにするため）。
-3. 登録済みのシフト記号マスタ参考情報:
+■ パターン1：縦横マトリクス型（行＝スタッフ名、列＝1日〜31日、および翌月初 1/1〜1/3 等）
+  - 各セルに「日」「早」「遅」「夜」「公」「9-17」、あるいは病院・臨床工学技士等の勤務割表（「E」「H早」「H夜」「ON1」「ON2」「OC1」「OC2」「OC3」「OC遅」「心拘」「拘束」「A1」「AA」「AL」「OF1」「育短休」「振休」「希*」「年*」「出」「研1」など）が入っている形式。
+  - 列の最後に「1/1」「1/2」「1/3」のように翌月の日付が続いている場合は、翌月（例：12月表なら "2027-01-01", "2027-01-02", "2027-01-03"）として正確に日付を割り当ててください。
+  - 「育短休」「振休」「希*」「年*」「年」「公」「休」などは休日・休暇（isOff: true）として扱ってください。
+  - セルが空欄の日は「休み/勤務なし」（rawText: "-", normalizedLabel: "休み", isOff: true）または該当なしとして扱ってください。
+  - 【重要】表に20〜30名以上のスタッフが載っている場合で「抽出したい人物（targetPersonHint）」が指定されているときは、出力トークン上限で途切れるのを防ぐため、**まずその指定人物の1ヶ月全日程を100%正確に抽出し、他のスタッフは全日程ではなく主要スタッフ数名のみ（または指定人物のみ）に絞って出力**してください。
+
+■ パターン2：カレンダー・役割ベース型（ブロック＝週ごと、列＝日〜土の日付、行＝「当直」「カテ当番」「OPE早」「早番」「日勤」「遅番」「休み希望等」などの業務・役割名、セル＝担当するスタッフ名）
+  - 例：「2026年12月 臨床工学科 勤務予定表」のように、カレンダーの各日付列の下に役割行が並び、セルの中に人名（例：「阿部」「阿部 (HBO)」「今井 (カテ)」「野村 (HD)」）が書かれている形式。
+  - この形式では、各スタッフ名が登場するすべてのセルを逆引きし、「どの日付に・どの役割（行ラベル）を担当しているか」をそのスタッフのシフト一覧としてまとめてください。
+  - 同一日に1人のスタッフが複数行に登場する場合は、日付ごとの別エントリまたは合体ラベル（例：「当直・早番」）として漏れなく出力してください。
+  - 「阿部 (HBO)」「今井 (カテ)」「下平 (臨床)」のように人名の後ろにカッコ付きで業務補足がある場合は、スタッフ名（name）は純粋な氏名（「阿部」「今井」「下平」）に統一し、カッコ内の補足は normalizedLabel（例：「OPE早(HBO)」「日勤(臨床)」）や rawText に残してください。
+  - セルに赤枠・ハイライト・太字などで強調されている人物（例：赤枠の「阿部」）がある場合は特に見落とさないよう注意深く読み取ってください。
+  - 「休み希望等」の行に書かれている文字が読める場合は、該当スタッフの isOff: true（normalizedLabel: "休み希望" や "有休" 等）として抽出してください。読めないほど小さい場合は無理に推測しないでください。
+
+■ パターン3：週ごとの業務担当表（複数月ブロック＋列＝週・日付範囲＋行＝スタッフ氏名）
+  - 例：上部に「担当表」、ブロックごとに「11月」「12月」「1月」の見出しがあり、列が「1週目 (11/1-11/7)」「2週目 (11/8-11/14)」「11/29-12/5」「12/27-1/2」「1/3-1/9」などの日付範囲、行がスタッフ氏名（笹岡、野村、下平、高橋、阿部、北原、唐澤、片桐、名取、今井、小牧、有賀など）、セルにその週の担当業務（「HD」「HBO」「OPE」「カテ」「カテ2nd」「臨床」「直明け」「保守」「使用後」「-」等）が入っている形式。
+  - 【重要・期間指定ルール】週ごとの担当表では、1日ずつバラして出力せず、1週分を1オブジェクトとして **date（週の開始日 YYYY-MM-DD）** と **endDate（週の終了日 YYYY-MM-DD）** の両方を設定してください！（サーバー側で自動的に期間内の各日付へ展開するため、全員分を高精度・高速に抽出できます）
+  - セルが「-」や空欄の週は担当なしのため出力不要です。
+  - 年跨ぎの計算：基準年月（${yearMonth || "現在の年月"}）をもとに、11月→12月→1月と並んでいる場合、12月の次の「1月」は翌年（例：12月が2026年なら1月は2027年）として、"12/27-1/2" は date="2026-12-27", endDate="2027-01-02"、"1/3-1/9" は date="2027-01-03", endDate="2027-01-09" のように正確に計算してください。
+  - 週担当の normalizedLabel は「週:保守」「週:HBO」「週:カテ2nd」「週:使用後」「週:臨床」「週:HD」「週:OPE」「週:直明け」のように「週:」を頭につけると、日別の勤務予定表とカレンダー上で見分けやすくなります。isOff は false、startTime・endTime は "" で構いません。
+  - 画像内に複数月（例：11月・12月・1月）が写っている場合は、写っているすべての月の週を抽出してください。
+
+■ パターン4：シフト時間帯テキスト型・手書き・スマホスクショ型
+
+【最重要ルール】
+1. 対象年月の決定：
+   - 画像上部のタイトルに記載された年月（例：「2026年12月」）を最優先で使用してください（タイトルに年月がない場合のみ参考値「${yearMonth || "現在の年月"}」を使用）。
+   - カレンダー型の最初にある前月末の日付（例：12月カレンダーの1週目の「29」「30」）は前月（例："2026-11-29", "2026-11-30"）として、最後にある翌月初の日付（例：最終週の「1」「2」）は翌月（例："2027-01-01", "2027-01-02"）として正確に "YYYY-MM-DD" を計算してください。
+2. ${targetPersonRule}
+3. 登録済みのシフト記号・役割マスタ参考情報:
    ${symbolHintText}
-   ※ 画像内に凡例（例: A=8:00-17:00 等）が書かれている場合は画像の凡例を最優先し、書かれていない場合は上記マスタを参考にしてください。
+   ※ 画像内に凡例や時刻が直接書かれている場合は画像を最優先し、役割名のみ（「当直」「カテ当番」「OPE早」「早番」「日勤」「遅番」等）の場合は上記マスタや一般的な時間帯を参考にしてください。時間帯が不明な場合は startTime="", endTime="" のままで構いません。
 4. 表のセルに「9-17」「9:00〜17:00」「10-15」のように時刻が直接書かれている場合は、startTime="09:00", endTime="17:00" のように24時間表記（HH:MM）に変換してください。
-5. 空欄や「公」「休」「×」「/」「-」など休みを表すセルも、日付がわかる限り isOff: true として抽出してください。
-6. 日付は必ず "YYYY-MM-DD" 形式（例: "${yearMonth || "2026-11"}-01"）で統一してください。
+5. パターン1で空欄や「公」「休」「×」「/」「-」など休みを表すセルは isOff: true として抽出してください。パターン2（カレンダー役割型）では、その人の名前が書かれている日付（担当日・休み希望日）をすべて正確に抽出し、日付順に並べてください。
+6. 日付は必ず "YYYY-MM-DD" 形式で統一してください。
 `;
 
     const base64Clean = imageBase64.replace(/^data:[^;]+;base64,/, "");
 
-    const response = await ai.models.generateContent({
-      model: "gemini-2.5-flash",
-      contents: [
-        {
-          role: "user",
-          parts: [
-            { text: prompt },
-            {
-              inlineData: {
-                mimeType: mimeType || "image/png",
-                data: base64Clean,
-              },
-            },
-          ],
+    const responseSchema = {
+      type: Type.OBJECT,
+      properties: {
+        workplaceTitle: {
+          type: Type.STRING,
+          description: "勤務表のタイトルや職場名（例：〇〇病院 3階病棟 11月勤務表）",
         },
-      ],
-      config: {
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            workplaceTitle: {
-              type: Type.STRING,
-              description: "勤務表のタイトルや職場名（例：〇〇病院 3階病棟 11月勤務表）",
-            },
-            yearMonth: {
-              type: Type.STRING,
-              description: "対象年月 YYYY-MM",
-            },
-            notes: {
-              type: Type.STRING,
-              description: "画像から読み取れた凡例や補足メモ",
-            },
-            detectedPeople: {
-              type: Type.ARRAY,
-              description: "勤務表から検出されたスタッフ一覧と各スタッフのシフト",
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  name: {
-                    type: Type.STRING,
-                    description: "スタッフ氏名",
-                  },
-                  shifts: {
-                    type: Type.ARRAY,
-                    items: {
-                      type: Type.OBJECT,
-                      properties: {
-                        date: {
-                          type: Type.STRING,
-                          description: "YYYY-MM-DD",
-                        },
-                        rawText: {
-                          type: Type.STRING,
-                          description: "表のセルに書かれている元の文字（早、日、9-17、公など）",
-                        },
-                        normalizedLabel: {
-                          type: Type.STRING,
-                          description: "シフトの名称（早番、日勤、遅番、夜勤、公休、バイトなど）",
-                        },
-                        startTime: {
-                          type: Type.STRING,
-                          description: "開始時刻 HH:MM（休みの場合は空文字）",
-                        },
-                        endTime: {
-                          type: Type.STRING,
-                          description: "終了時刻 HH:MM（休みの場合は空文字）",
-                        },
-                        isOff: {
-                          type: Type.BOOLEAN,
-                          description: "休み・公休・有給の場合はtrue、出勤の場合はfalse",
-                        },
-                      },
-                      required: [
-                        "date",
-                        "rawText",
-                        "normalizedLabel",
-                        "startTime",
-                        "endTime",
-                        "isOff",
-                      ],
+        yearMonth: {
+          type: Type.STRING,
+          description: "対象年月 YYYY-MM",
+        },
+        notes: {
+          type: Type.STRING,
+          description: "画像から読み取れた凡例や補足メモ",
+        },
+        detectedPeople: {
+          type: Type.ARRAY,
+          description: "勤務表から検出されたスタッフ一覧と各スタッフのシフト",
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              name: {
+                type: Type.STRING,
+                description: "スタッフ氏名",
+              },
+              shifts: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    date: {
+                      type: Type.STRING,
+                      description: "開始日（単日シフトの場合はその日付） YYYY-MM-DD",
+                    },
+                    endDate: {
+                      type: Type.STRING,
+                      description: "週ごとの担当表など期間シフトの場合のみ終了日 YYYY-MM-DD（単日の場合は空文字）",
+                    },
+                    rawText: {
+                      type: Type.STRING,
+                      description: "表のセルに書かれている元の文字（早、日、9-17、公など）",
+                    },
+                    normalizedLabel: {
+                      type: Type.STRING,
+                      description: "シフトの名称（早番、日勤、遅番、夜勤、公休、バイトなど）",
+                    },
+                    startTime: {
+                      type: Type.STRING,
+                      description: "開始時刻 HH:MM（休みの場合は空文字）",
+                    },
+                    endTime: {
+                      type: Type.STRING,
+                      description: "終了時刻 HH:MM（休みの場合は空文字）",
+                    },
+                    isOff: {
+                      type: Type.BOOLEAN,
+                      description: "休み・公休・有給の場合はtrue、出勤の場合はfalse",
                     },
                   },
+                  required: [
+                    "date",
+                    "rawText",
+                    "normalizedLabel",
+                    "startTime",
+                    "endTime",
+                    "isOff",
+                  ],
                 },
-                required: ["name", "shifts"],
               },
             },
+            required: ["name", "shifts"],
           },
-          required: ["workplaceTitle", "yearMonth", "detectedPeople"],
         },
       },
-    });
+      required: ["workplaceTitle", "yearMonth", "detectedPeople"],
+    };
+
+    // 503高負荷やレート制限(429)時に備えた自動バックオフ・リトライ (廃止された2.5系は除外し、3.8系のみ使用)
+    const candidateModels = [
+      "gemini-3.8-flash",
+      "gemini-3.8-flash-lite-preview",
+      "gemini-3.8-pro",
+    ];
+
+    let response: any = null;
+    let lastOverloadError: any = null;
+    let lastError: any = null;
+
+    for (const modelName of candidateModels) {
+      // gemini-3.8-flash は最大4回まで指数バックオフ(1.5秒 → 3秒 → 5秒)で粘り強くリトライ
+      const maxAttempts = modelName === "gemini-3.8-flash" ? 4 : 2;
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+          response = await ai.models.generateContent({
+            model: modelName,
+            contents: [
+              {
+                role: "user",
+                parts: [
+                  { text: prompt },
+                  {
+                    inlineData: {
+                      mimeType: mimeType || "image/png",
+                      data: base64Clean,
+                    },
+                  },
+                ],
+              },
+            ],
+            config: {
+              responseMimeType: "application/json",
+              responseSchema,
+            },
+          });
+          break;
+        } catch (err: any) {
+          lastError = err;
+          const msg = String(err?.message || "");
+          if (
+            msg.includes("401") ||
+            msg.includes("API key not valid") ||
+            msg.includes("UNAUTHENTICATED") ||
+            msg.includes("ACCESS_TOKEN_TYPE_UNSUPPORTED")
+          ) {
+            throw err;
+          }
+          const isOverloaded =
+            msg.includes("503") ||
+            msg.includes("UNAVAILABLE") ||
+            msg.includes("high demand") ||
+            msg.includes("429");
+          const isNotFound =
+            msg.includes("404") ||
+            msg.includes("NOT_FOUND") ||
+            msg.includes("no longer available");
+
+          if (isOverloaded) {
+            lastOverloadError = err;
+          }
+
+          if (isNotFound) {
+            // このモデル名が未提供の場合はすぐ次の候補へ
+            break;
+          }
+          if (isOverloaded && attempt < maxAttempts) {
+            const waitMs = attempt * 1800; // 1.8秒, 3.6秒, 5.4秒...
+            await new Promise((r) => setTimeout(r, waitMs));
+            continue;
+          }
+          break;
+        }
+      }
+      if (response) break;
+    }
+
+    if (!response) {
+      throw (
+        lastOverloadError ||
+        lastError ||
+        new Error("Gemini APIサーバーが一時的に混雑しています（503）。数秒後にもう一度お試しください。")
+      );
+    }
 
     const text = response.text || "{}";
-    const parsed = JSON.parse(text) as ExtractedScheduleResult;
+    const parsed = JSON.parse(text) as {
+      workplaceTitle: string;
+      yearMonth: string;
+      notes?: string;
+      detectedPeople: {
+        name: string;
+        shifts: {
+          date: string;
+          endDate?: string;
+          rawText: string;
+          normalizedLabel: string;
+          startTime: string;
+          endTime: string;
+          isOff: boolean;
+        }[];
+      }[];
+    };
 
-    // シフト記号マスタとの照合・補完
-    const enhancedPeople = (parsed.detectedPeople || []).map((person) => ({
-      ...person,
-      shifts: (person.shifts || []).map((s) => {
+    // 期間指定（date 〜 endDate）の週担当を、カレンダー反映用に日別エントリへ自動展開するヘルパー
+    const expandDateRange = (startStr: string, endStr?: string): string[] => {
+      if (!endStr || !/^\d{4}-\d{2}-\d{2}$/.test(endStr) || endStr <= startStr) {
+        return [startStr];
+      }
+      const dates: string[] = [];
+      const [sy, sm, sd] = startStr.split("-").map(Number);
+      const [ey, em, ed] = endStr.split("-").map(Number);
+      const cur = new Date(Date.UTC(sy, sm - 1, sd));
+      const end = new Date(Date.UTC(ey, em - 1, ed));
+      let safety = 0;
+      while (cur <= end && safety < 31) {
+        const y = cur.getUTCFullYear();
+        const m = String(cur.getUTCMonth() + 1).padStart(2, "0");
+        const d = String(cur.getUTCDate()).padStart(2, "0");
+        dates.push(`${y}-${m}-${d}`);
+        cur.setUTCDate(cur.getUTCDate() + 1);
+        safety++;
+      }
+      return dates.length > 0 ? dates : [startStr];
+    };
+
+    // シフト記号マスタとの照合・補完 ＋ 期間シフトの日割り展開
+    const enhancedPeople = (parsed.detectedPeople || []).map((person) => {
+      const expandedShifts = (person.shifts || []).flatMap((s) => {
         const applied = applySymbolMaster(
           s.rawText,
           s.normalizedLabel,
@@ -200,24 +364,48 @@ export async function POST(request: Request) {
           s.isOff,
           db.symbolMasters
         );
-        return {
-          ...s,
+        const dates = expandDateRange(s.date, s.endDate);
+        return dates.map((d) => ({
+          date: d,
+          rawText: s.rawText,
           ...applied,
-        };
-      }),
-    }));
+        }));
+      });
+      expandedShifts.sort((a, b) => a.date.localeCompare(b.date));
+      return {
+        name: person.name,
+        shifts: expandedShifts,
+      };
+    });
 
     return NextResponse.json({
       result: {
-        ...parsed,
+        workplaceTitle: parsed.workplaceTitle,
+        yearMonth: parsed.yearMonth,
+        notes: parsed.notes,
         detectedPeople: enhancedPeople,
-      },
+      } as ExtractedScheduleResult,
     });
   } catch (err: any) {
     console.error("Gemini analyze error:", err);
+    const rawMsg = String(err?.message || "不明なエラー");
+    if (
+      rawMsg.includes("401") ||
+      rawMsg.includes("API key not valid") ||
+      rawMsg.includes("UNAUTHENTICATED") ||
+      rawMsg.includes("ACCESS_TOKEN_TYPE_UNSUPPORTED")
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "Gemini APIキーが無効です（401エラー）。画面右上の「Gemini API設定」から、Google AI Studio で発行した「AIzaSy...」で始まるAPIキーを前後の空白なしで入力し直してください。",
+        },
+        { status: 401 }
+      );
+    }
     return NextResponse.json(
       {
-        error: `画像の解析中にエラーが発生しました: ${err.message || "不明なエラー"}`,
+        error: `画像の解析中にエラーが発生しました: ${rawMsg}`,
       },
       { status: 500 }
     );

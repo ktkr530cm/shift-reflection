@@ -17,11 +17,37 @@ export async function POST(request: Request) {
     const db = getDb();
 
     if (body.action === "saveShifts") {
-      // 指定されたメンバー・日付のシフトを上書きまたは追加
+      // 指定されたメンバー・日付のシフトを上書きまたは追加（同日に複数役割がある場合はラベルを統合せず個別に保持できるよう label も考慮、または同日重複は統合）
       const incomingShifts: Omit<ShiftEntry, "id" | "updatedAt">[] = body.shifts || [];
+      // 同一リクエスト内で同じ memberId + date が複数来た場合は「当直 / 早番」のように結合して見やすく整理
+      const groupedMap = new Map<string, Omit<ShiftEntry, "id" | "updatedAt">>();
       for (const item of incomingShifts) {
+        const key = `${item.memberId}__${item.date}`;
+        const prev = groupedMap.get(key);
+        if (prev) {
+          const mergedLabel = prev.label.includes(item.label)
+            ? prev.label
+            : `${prev.label}・${item.label}`;
+          groupedMap.set(key, {
+            ...prev,
+            label: mergedLabel,
+            rawSymbol: `${prev.rawSymbol}/${item.rawSymbol}`,
+            isOff: prev.isOff && item.isOff,
+            startTime: prev.startTime || item.startTime,
+            endTime: item.endTime || prev.endTime,
+          });
+        } else {
+          groupedMap.set(key, item);
+        }
+      }
+
+      for (const item of groupedMap.values()) {
+        // 異なる表（例: 「勤務予定表」と「担当表」）は同日でも上書きせず両方保持する
         const existingIndex = db.shifts.findIndex(
-          (s) => s.memberId === item.memberId && s.date === item.date
+          (s) =>
+            s.memberId === item.memberId &&
+            s.date === item.date &&
+            (s.sourceWorkplace || "") === (item.sourceWorkplace || "")
         );
         const entry: ShiftEntry = {
           ...item,
