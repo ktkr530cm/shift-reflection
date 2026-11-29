@@ -1,0 +1,60 @@
+export interface FamilyMember {
+  id: string;
+  name: string;
+  email: string;
+  color: string; // Tailwind or hex color e.g. "#3b82f6"
+  roleLabel: string; // e.g. "パパ (病院勤務)", "ママ (スーパー)", "長女 (カフェバイト)"
+  defaultTargetName?: string; // 勤務表画像に書かれている名前（例: "田中 太郎"）
+}
+
+export interface ShiftSymbolMaster {
+  id: string;
+  symbol: string; // 勤務表上の表記 (例: "日", "早", "遅", "夜", "A", "公", "休")
+  label: string; // カレンダー表示名 (例: "日勤", "早番", "遅番", "夜勤", "公休")
+  startTime: string; // "08:30" (休日の場合は "")
+  endTime: string; // "17:30" (休日の場合は "")
+  isOff: boolean; // 休日フラグ
+  badgeColor: string; // "#dbeafe" 等
+}
+
+export interface ShiftEntry {
+  id: string;
+  memberId: string;
+  date: string; // "YYYY-MM-DD"
+  rawSymbol: string; // 画像から読み取った元の記号・文字列
+  label: string; // 表示名 ("日勤", "早番", "9:00-17:00" など)
+  startTime: string;
+  endTime: string;
+  isOff: boolean;
+  note?: string;
+  sourceWorkplace?: string; // どの勤務表から取り込んだか
+  updatedAt: string;
+}
+
+export interface ExtractedPersonShift {
+  date: string; // "YYYY-MM-DD"
+  dayOfWeek?: string;
+  rawText: string; // 表のセルに書かれていた文字列 ("早", "9-17", "休" など)
+  normalizedLabel: string; // AIまたはマスタが解釈したラベル
+  startTime: string;
+  endTime: string;
+  isOff: boolean;
+}
+
+export interface ExtractedScheduleResult {
+  workplaceTitle: string;
+  yearMonth: string; // "YYYY-MM"
+  detectedPeople: {
+    name: string;
+    shifts: ExtractedPersonShift[];
+  }[];
+  notes?: string;
+}
+
+export interface AppDatabase {
+  familyName: string;
+  inviteCode: string;
+  members: FamilyMember[];
+  symbolMasters: ShiftSymbolMaster[];
+  shifts: ShiftEntry[];
+}
