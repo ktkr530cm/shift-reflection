@@ -90,9 +90,8 @@ export async function POST(request: Request) {
       .join(", ");
 
     const targetPersonRule = targetPersonHint
-      ? `最重要ターゲット人物: 「${targetPersonHint}」
-   ※ 画像の中から「${targetPersonHint}」（カッコ付き表記や赤枠・色付き強調セル、休み希望欄の小さな文字も含む）の全日付・全担当シフトを最優先で1つも漏らさず正確に抽出してください。
-   ※ さらに表に登場する他の主なスタッフについても可能な限り detectedPeople に含めてください。`
+      ? `最重要・高速抽出ルール: 今回は「${targetPersonHint}」のシフトのみを抽出してください！
+   ※ 他のスタッフのシフトは一切出力不要です。「detectedPeople」配列には「${targetPersonHint}」1名のみを含めることで、高速かつ正確に100%漏らさず抽出してください（カッコ付き表記や赤枠・色付き強調セル、休み希望欄も含む）。`
       : `表に登場するスタッフ全員を detectedPeople に含めてください（ユーザーが後から誰のシフトか選択できるようにするため）。`;
 
     const kindHint =
@@ -236,12 +235,20 @@ ${kindHint}
     let response: any = null;
     let lastOverloadError: any = null;
     let lastError: any = null;
+    let useThinkingBudgetZero = true;
 
     for (const modelName of candidateModels) {
-      // gemini-3.8-flash は最大4回まで指数バックオフ(1.5秒 → 3秒 → 5秒)で粘り強くリトライ
       const maxAttempts = modelName === "gemini-3.8-flash" ? 4 : 2;
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         try {
+          const config: any = {
+            responseMimeType: "application/json",
+            responseSchema,
+          };
+          // 思考モードをオフにしてOCR構造化のレスポンスを高速化
+          if (useThinkingBudgetZero && !modelName.includes("pro")) {
+            config.thinkingConfig = { thinkingBudget: 0 };
+          }
           response = await ai.models.generateContent({
             model: modelName,
             contents: [
@@ -258,10 +265,7 @@ ${kindHint}
                 ],
               },
             ],
-            config: {
-              responseMimeType: "application/json",
-              responseSchema,
-            },
+            config,
           });
           break;
         } catch (err: any) {
@@ -274,6 +278,11 @@ ${kindHint}
             msg.includes("ACCESS_TOKEN_TYPE_UNSUPPORTED")
           ) {
             throw err;
+          }
+          // thinkingConfig 非対応エラーの場合はオフにして即再試行
+          if (msg.includes("thinking") && useThinkingBudgetZero) {
+            useThinkingBudgetZero = false;
+            continue;
           }
           const isOverloaded =
             msg.includes("503") ||

@@ -34,6 +34,7 @@ import {
   ShiftEntry,
   ShiftSymbolMaster,
 } from "@/types/shift";
+import { applyBlankDayRule, resolveMemberBlankFlags } from "@/lib/holidays";
 
 type TabType = "calendar" | "upload" | "symbols" | "family";
 
@@ -102,7 +103,17 @@ export default function HomePage() {
   const [newMemberRole, setNewMemberRole] = useState("");
   const [newMemberTargetName, setNewMemberTargetName] = useState("");
   const [newMemberColor, setNewMemberColor] = useState("#2563eb");
+  const [newFillWeekdayAsWork, setNewFillWeekdayAsWork] = useState(false);
+  const [newWeekdayBlankType, setNewWeekdayBlankType] = useState<"work" | "off">("work");
+  const [newFillHolidayAsOff, setNewFillHolidayAsOff] = useState(true);
+  const [newHolidayBlankType, setNewHolidayBlankType] = useState<"off" | "work">("off");
   const [editingMember, setEditingMember] = useState<FamilyMember | null>(null);
+
+  // アカウント別シフト一括編集モーダル
+  const [showBulkEditModal, setShowBulkEditModal] = useState(false);
+  const [bulkEditMemberId, setBulkEditMemberId] = useState<string>("");
+  const [bulkEditRows, setBulkEditRows] = useState<ShiftEntry[]>([]);
+  const [savingBulkEdit, setSavingBulkEdit] = useState(false);
 
   useEffect(() => {
     const savedKey = localStorage.getItem("SHIFT_APP_GEMINI_KEY") || "";
@@ -137,28 +148,53 @@ export default function HomePage() {
     }
   }
 
-  // 抽出された人物が切り替わったらeditableShiftsを更新し、名前が近い家族メンバーを自動選択
+  // 抽出された人物が切り替わったら名前が近い家族メンバーを自動選択
+  useEffect(() => {
+    if (!extractedResult || !selectedExtractedPersonName || !db) return;
+    const matchedMember = db.members.find(
+      (m) =>
+        (m.defaultTargetName &&
+          m.defaultTargetName.replace(/\s+/g, "") ===
+          selectedExtractedPersonName.replace(/\s+/g, "")) ||
+        m.name.includes(selectedExtractedPersonName)
+    );
+    if (matchedMember) {
+      setTargetFamilyMemberId(matchedMember.id);
+    }
+  }, [selectedExtractedPersonName, extractedResult, db]);
+
+  // 抽出人物または反映先メンバーが変わったら、そのメンバー固有の「未記載日ルール」を適用してプレビュー更新
   useEffect(() => {
     if (!extractedResult || !selectedExtractedPersonName) return;
     const personObj = extractedResult.detectedPeople.find(
       (p) => p.name === selectedExtractedPersonName
     );
-    if (personObj) {
-      setEditableShifts(personObj.shifts.map((s) => ({ ...s })));
+    if (!personObj) return;
+    const baseShifts = personObj.shifts.map((s) => ({ ...s }));
+    if (!db) {
+      setEditableShifts(baseShifts);
+      return;
     }
-    if (db) {
-      const matchedMember = db.members.find(
-        (m) =>
-          (m.defaultTargetName &&
-            m.defaultTargetName.replace(/\s+/g, "") ===
-              selectedExtractedPersonName.replace(/\s+/g, "")) ||
-          m.name.includes(selectedExtractedPersonName)
-      );
-      if (matchedMember) {
-        setTargetFamilyMemberId(matchedMember.id);
-      }
-    }
-  }, [selectedExtractedPersonName, extractedResult, db]);
+    const targetMember = db.members.find((m) => m.id === targetFamilyMemberId);
+    const ym =
+      extractedResult.yearMonth && /^\d{4}-\d{2}$/.test(extractedResult.yearMonth)
+        ? extractedResult.yearMonth
+        : baseShifts[0]?.date?.slice(0, 7) || currentYearMonth;
+    const completed = applyBlankDayRule(
+      baseShifts,
+      ym,
+      targetMember,
+      db.symbolMasters,
+      extractedResult.workplaceTitle
+    );
+    setEditableShifts(completed);
+  }, [
+    selectedExtractedPersonName,
+    extractedResult,
+    targetFamilyMemberId,
+    db,
+    currentYearMonth,
+  ]);
 
   // カレンダーの日付グリッド計算
   const calendarDays = useMemo(() => {
@@ -190,26 +226,54 @@ export default function HomePage() {
     );
   };
 
-  // 画像ファイルの選択（勤務表 / 担当表）
+  // 画像ファイルの選択（勤務表 / 担当表）＋解析高速化のための自動リサイズ圧縮
   const handleFileUpload = (
     kind: "daily" | "weekly",
     e: React.ChangeEvent<HTMLInputElement>
   ) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const mime = file.type || "image/png";
     const reader = new FileReader();
     reader.onload = () => {
-      const dataUrl = reader.result as string;
-      if (kind === "daily") {
-        setDailyImage(dataUrl);
-        setDailyMimeType(mime);
-      } else {
-        setWeeklyImage(dataUrl);
-        setWeeklyMimeType(mime);
-      }
-      setExtractedResult(null);
-      setAnalyzeError(null);
+      const rawDataUrl = reader.result as string;
+      const img = new Image();
+      img.onload = () => {
+        const MAX_SIDE = 2400;
+        let width = img.width;
+        let height = img.height;
+        if (width > MAX_SIDE || height > MAX_SIDE) {
+          if (width >= height) {
+            height = Math.round((height * MAX_SIDE) / width);
+            width = MAX_SIDE;
+          } else {
+            width = Math.round((width * MAX_SIDE) / height);
+            height = MAX_SIDE;
+          }
+        }
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        let finalDataUrl = rawDataUrl;
+        let finalMime = file.type || "image/png";
+        if (ctx) {
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(0, 0, width, height);
+          ctx.drawImage(img, 0, 0, width, height);
+          finalDataUrl = canvas.toDataURL("image/jpeg", 0.9);
+          finalMime = "image/jpeg";
+        }
+        if (kind === "daily") {
+          setDailyImage(finalDataUrl);
+          setDailyMimeType(finalMime);
+        } else {
+          setWeeklyImage(finalDataUrl);
+          setWeeklyMimeType(finalMime);
+        }
+        setExtractedResult(null);
+        setAnalyzeError(null);
+      };
+      img.src = rawDataUrl;
     };
     reader.readAsDataURL(file);
   };
@@ -252,17 +316,16 @@ export default function HomePage() {
       if (result.detectedPeople && result.detectedPeople.length > 0) {
         const hintMatch = targetPersonHint
           ? result.detectedPeople.find((p) =>
-              p.name
-                .replace(/\s+/g, "")
-                .includes(targetPersonHint.replace(/\s+/g, ""))
-            )
+            p.name
+              .replace(/\s+/g, "")
+              .includes(targetPersonHint.replace(/\s+/g, ""))
+          )
           : null;
         setSelectedExtractedPersonName(
           hintMatch ? hintMatch.name : result.detectedPeople[0].name
         );
         showToast(
-          `Gemini AIが${
-            kind === "weekly" ? "担当表" : "勤務表"
+          `Gemini AIが${kind === "weekly" ? "担当表" : "勤務表"
           }から ${result.detectedPeople.length} 名のスタッフを検出しました！`
         );
       } else {
@@ -415,6 +478,10 @@ export default function HomePage() {
             `${newMemberName.trim().toLowerCase()}@gmail.com`,
           roleLabel: newMemberRole.trim() || "職場・シフト",
           defaultTargetName: newMemberTargetName.trim() || newMemberName.trim(),
+          fillWeekdayAsWork: newFillWeekdayAsWork,
+          weekdayBlankType: newWeekdayBlankType,
+          fillHolidayAsOff: newFillHolidayAsOff,
+          holidayBlankType: newHolidayBlankType,
           color: newMemberColor,
         },
       }),
@@ -471,6 +538,57 @@ export default function HomePage() {
         setTargetFamilyMemberId(data.db.members[0].id);
       }
       showToast(`${member.name} を削除しました`);
+    }
+  };
+
+  // アカウント別シフト一括編集モーダルを開く / メンバー切り替え
+  const loadBulkEditForMember = (memberId: string) => {
+    setBulkEditMemberId(memberId);
+    if (!db) return;
+    const prefix = `${currentYearMonth}-`;
+    const rows = db.shifts
+      .filter((s) => s.memberId === memberId && s.date.startsWith(prefix))
+      .map((s) => ({ ...s }))
+      .sort((a, b) => a.date.localeCompare(b.date));
+    setBulkEditRows(rows);
+  };
+
+  const openBulkEditModal = (initialMemberId?: string) => {
+    if (!db || db.members.length === 0) return;
+    const targetId = initialMemberId || selectedMemberFilter || db.members[0].id;
+    loadBulkEditForMember(targetId);
+    setShowBulkEditModal(true);
+  };
+
+  const handleSaveBulkEdit = async () => {
+    if (!bulkEditMemberId) return;
+    setSavingBulkEdit(true);
+    try {
+      const res = await fetch("/api/state", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "bulkUpdateMemberMonthShifts",
+          memberId: bulkEditMemberId,
+          yearMonth: currentYearMonth,
+          shifts: bulkEditRows,
+        }),
+      });
+      const data = await res.json();
+      if (data.db) {
+        setDb(data.db);
+        setShowBulkEditModal(false);
+        const memberName =
+          data.db.members.find((m: FamilyMember) => m.id === bulkEditMemberId)
+            ?.name || "アカウント";
+        showToast(
+          `${memberName} の ${currentYearMonth} シフト（${bulkEditRows.length}件）を一括更新しました！`
+        );
+      }
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setSavingBulkEdit(false);
     }
   };
 
@@ -553,11 +671,10 @@ export default function HomePage() {
         <div className="mx-auto flex max-w-6xl gap-1 overflow-x-auto px-4 pt-1">
           <button
             onClick={() => setActiveTab("calendar")}
-            className={`flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-semibold transition ${
-              activeTab === "calendar"
+            className={`flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-semibold transition ${activeTab === "calendar"
                 ? "border-blue-600 text-blue-600"
                 : "border-transparent text-slate-600 hover:text-slate-900"
-            }`}
+              }`}
           >
             <CalendarIcon className="h-4 w-4" />
             <span>家族共有カレンダー</span>
@@ -565,11 +682,10 @@ export default function HomePage() {
 
           <button
             onClick={() => setActiveTab("upload")}
-            className={`flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-semibold transition ${
-              activeTab === "upload"
+            className={`flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-semibold transition ${activeTab === "upload"
                 ? "border-blue-600 text-blue-600"
                 : "border-transparent text-slate-600 hover:text-slate-900"
-            }`}
+              }`}
           >
             <Camera className="h-4 w-4" />
             <span>勤務表画像からシフト取り込み</span>
@@ -580,11 +696,10 @@ export default function HomePage() {
 
           <button
             onClick={() => setActiveTab("symbols")}
-            className={`flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-semibold transition ${
-              activeTab === "symbols"
+            className={`flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-semibold transition ${activeTab === "symbols"
                 ? "border-blue-600 text-blue-600"
                 : "border-transparent text-slate-600 hover:text-slate-900"
-            }`}
+              }`}
           >
             <Clock className="h-4 w-4" />
             <span>シフト記号・時間帯マスタ</span>
@@ -592,11 +707,10 @@ export default function HomePage() {
 
           <button
             onClick={() => setActiveTab("family")}
-            className={`flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-semibold transition ${
-              activeTab === "family"
+            className={`flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-semibold transition ${activeTab === "family"
                 ? "border-blue-600 text-blue-600"
                 : "border-transparent text-slate-600 hover:text-slate-900"
-            }`}
+              }`}
           >
             <Users className="h-4 w-4" />
             <span>家族共有・Googleログイン管理</span>
@@ -636,11 +750,10 @@ export default function HomePage() {
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   onClick={() => setSelectedMemberFilter(null)}
-                  className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
-                    selectedMemberFilter === null
+                  className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${selectedMemberFilter === null
                       ? "bg-slate-900 text-white shadow-sm"
                       : "bg-slate-100 text-slate-700 hover:bg-slate-200"
-                  }`}
+                    }`}
                 >
                   家族全員 ({db.members.length}人)
                 </button>
@@ -671,13 +784,23 @@ export default function HomePage() {
                 })}
               </div>
 
-              <button
-                onClick={() => setActiveTab("upload")}
-                className="flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-blue-700"
-              >
-                <Camera className="h-4 w-4" />
-                <span>勤務表の画像を読み込む</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  onClick={() => openBulkEditModal()}
+                  className="flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 shadow-2xs hover:bg-slate-50"
+                >
+                  <Pencil className="h-3.5 w-3.5 text-blue-600" />
+                  <span>アカウント別一括編集</span>
+                </button>
+
+                <button
+                  onClick={() => setActiveTab("upload")}
+                  className="flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-blue-700"
+                >
+                  <Camera className="h-4 w-4" />
+                  <span>勤務表の画像を読み込む</span>
+                </button>
+              </div>
             </div>
 
             {/* カレンダーグリッド */}
@@ -721,13 +844,12 @@ export default function HomePage() {
                     >
                       <div className="mb-1 flex items-center justify-between">
                         <span
-                          className={`inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold ${
-                            dayOfWeek === 0
+                          className={`inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold ${dayOfWeek === 0
                               ? "text-rose-600"
                               : dayOfWeek === 6
-                              ? "text-blue-600"
-                              : "text-slate-700"
-                          }`}
+                                ? "text-blue-600"
+                                : "text-slate-700"
+                            }`}
                         >
                           {cell.dayNumber}
                         </span>
@@ -764,11 +886,10 @@ export default function HomePage() {
                                   {member.name.split("（")[0]}
                                 </span>
                                 <span
-                                  className={`rounded px-1 py-0.2 font-semibold ${
-                                    shift.isOff
+                                  className={`rounded px-1 py-0.2 font-semibold ${shift.isOff
                                       ? "bg-slate-200 text-slate-600"
                                       : "text-white"
-                                  }`}
+                                    }`}
                                   style={
                                     shift.isOff
                                       ? undefined
@@ -1014,19 +1135,17 @@ export default function HomePage() {
                               onClick={() =>
                                 setSelectedExtractedPersonName(person.name)
                               }
-                              className={`flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold transition ${
-                                active
+                              className={`flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold transition ${active
                                   ? "border-blue-600 bg-blue-600 text-white shadow-sm"
                                   : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
-                              }`}
+                                }`}
                             >
                               <span>{person.name}</span>
                               <span
-                                className={`rounded-full px-1.5 py-0.5 text-[10px] ${
-                                  active
+                                className={`rounded-full px-1.5 py-0.5 text-[10px] ${active
                                     ? "bg-blue-500 text-white"
                                     : "bg-slate-100 text-slate-600"
-                                }`}
+                                  }`}
                               >
                                 {person.shifts.length}日分
                               </span>
@@ -1386,12 +1505,48 @@ export default function HomePage() {
                               {member.defaultTargetName || "未設定"}
                             </strong>
                           </div>
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+                            <span>作成条件:</span>
+                            {(() => {
+                              const flags = resolveMemberBlankFlags(member);
+                              if (!flags.fillWeekdayAsWork && !flags.fillHolidayAsOff) {
+                                return (
+                                  <span className="rounded bg-slate-100 px-1.5 py-0.5 font-medium text-slate-600">
+                                    補完なし
+                                  </span>
+                                );
+                              }
+                              return (
+                                <>
+                                  {flags.fillWeekdayAsWork && (
+                                    <span className="rounded bg-blue-50 px-1.5 py-0.5 font-medium text-blue-700">
+                                      平日未記載={flags.weekdayBlankType === "off" ? "休日" : "日勤"}
+                                    </span>
+                                  )}
+                                  {flags.fillHolidayAsOff && (
+                                    <span className="rounded bg-slate-100 px-1.5 py-0.5 font-medium text-slate-700">
+                                      土日祝未記載={flags.holidayBlankType === "work" ? "日勤" : "休日"}
+                                    </span>
+                                  )}
+                                </>
+                              );
+                            })()}
+                          </div>
                         </div>
                       </div>
 
                       <div className="flex items-center gap-1.5">
                         <button
-                          onClick={() => setEditingMember({ ...member })}
+                          onClick={() => {
+                            const flags = resolveMemberBlankFlags(member);
+                            setEditingMember({
+                              ...member,
+                              fillWeekdayAsWork: flags.fillWeekdayAsWork,
+                              weekdayBlankType: flags.weekdayBlankType,
+                              fillHolidayAsOff: flags.fillHolidayAsOff,
+                              holidayBlankType: flags.holidayBlankType,
+                            });
+                          }}
                           className="flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                           title="アカウントを編集"
                         >
@@ -1474,6 +1629,62 @@ export default function HomePage() {
                           onChange={(e) => setNewMemberColor(e.target.value)}
                           className="h-8 w-10 cursor-pointer rounded border border-slate-300 bg-white"
                         />
+                      </div>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-[11px] font-semibold text-slate-600">
+                        未記載日の取り扱い
+                      </label>
+                      <div className="mt-1.5 space-y-2 rounded-lg border border-slate-200 bg-white p-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-700">
+                            <input
+                              type="checkbox"
+                              checked={newFillWeekdayAsWork}
+                              onChange={(e) =>
+                                setNewFillWeekdayAsWork(e.target.checked)
+                              }
+                              className="h-4 w-4 rounded border-slate-300 text-blue-600"
+                            />
+                            <span>平日</span>
+                          </label>
+                          <select
+                            disabled={!newFillWeekdayAsWork}
+                            value={newWeekdayBlankType}
+                            onChange={(e) =>
+                              setNewWeekdayBlankType(e.target.value as "work" | "off")
+                            }
+                            className="rounded border border-slate-300 bg-white px-2 py-1 text-xs disabled:opacity-40"
+                          >
+                            <option value="work">日勤として登録</option>
+                            <option value="off">休日として登録</option>
+                          </select>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-700">
+                            <input
+                              type="checkbox"
+                              checked={newFillHolidayAsOff}
+                              onChange={(e) =>
+                                setNewFillHolidayAsOff(e.target.checked)
+                              }
+                              className="h-4 w-4 rounded border-slate-300 text-blue-600"
+                            />
+                            <span>土日祝日</span>
+                          </label>
+                          <select
+                            disabled={!newFillHolidayAsOff}
+                            value={newHolidayBlankType}
+                            onChange={(e) =>
+                              setNewHolidayBlankType(e.target.value as "off" | "work")
+                            }
+                            className="rounded border border-slate-300 bg-white px-2 py-1 text-xs disabled:opacity-40"
+                          >
+                            <option value="off">休日として登録</option>
+                            <option value="work">日勤として登録</option>
+                          </select>
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -1565,7 +1776,7 @@ export default function HomePage() {
             {/* 登録済みシフト一覧 */}
             <div className="mt-3 space-y-2">
               {db.shifts.filter((s) => s.date === selectedDateModal).length ===
-              0 ? (
+                0 ? (
                 <p className="py-4 text-center text-xs text-slate-400">
                   この日のシフトはまだ登録されていません
                 </p>
@@ -1913,6 +2124,75 @@ export default function HomePage() {
                 </div>
               </div>
 
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">
+                  未記載日の取り扱い
+                </label>
+                <div className="mt-1.5 space-y-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="flex cursor-pointer items-center gap-2.5 text-xs font-medium text-slate-700">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(editingMember.fillWeekdayAsWork)}
+                        onChange={(e) =>
+                          setEditingMember({
+                            ...editingMember,
+                            fillWeekdayAsWork: e.target.checked,
+                          })
+                        }
+                        className="h-4 w-4 rounded border-slate-300 text-blue-600"
+                      />
+                      <span>平日</span>
+                    </label>
+                    <select
+                      disabled={!editingMember.fillWeekdayAsWork}
+                      value={editingMember.weekdayBlankType || "work"}
+                      onChange={(e) =>
+                        setEditingMember({
+                          ...editingMember,
+                          weekdayBlankType: e.target.value as "work" | "off",
+                        })
+                      }
+                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs disabled:opacity-40"
+                    >
+                      <option value="work">日勤として登録</option>
+                      <option value="off">休日として登録</option>
+                    </select>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="flex cursor-pointer items-center gap-2.5 text-xs font-medium text-slate-700">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(editingMember.fillHolidayAsOff)}
+                        onChange={(e) =>
+                          setEditingMember({
+                            ...editingMember,
+                            fillHolidayAsOff: e.target.checked,
+                          })
+                        }
+                        className="h-4 w-4 rounded border-slate-300 text-blue-600"
+                      />
+                      <span>土日祝日</span>
+                    </label>
+                    <select
+                      disabled={!editingMember.fillHolidayAsOff}
+                      value={editingMember.holidayBlankType || "off"}
+                      onChange={(e) =>
+                        setEditingMember({
+                          ...editingMember,
+                          holidayBlankType: e.target.value as "off" | "work",
+                        })
+                      }
+                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs disabled:opacity-40"
+                    >
+                      <option value="off">休日として登録</option>
+                      <option value="work">日勤として登録</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
               <div className="flex justify-end gap-2 pt-3">
                 <button
                   type="button"
@@ -1929,6 +2209,249 @@ export default function HomePage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* ======================== モーダル5: アカウント別シフト一括編集 ======================== */}
+      {showBulkEditModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="flex max-h-[90vh] w-full max-w-4xl flex-col rounded-2xl bg-white shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  アカウント別シフト一括編集（{currentYearMonth}）
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  アカウントを選んで、この月のカレンダーに反映されたシフトをまとめて修正・削除できます。
+                </p>
+              </div>
+              <button
+                onClick={() => setShowBulkEditModal(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {/* アカウント切り替えバー */}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50 px-5 py-3">
+              <div className="flex flex-wrap items-center gap-2">
+                {db.members.map((m) => {
+                  const active = m.id === bulkEditMemberId;
+                  return (
+                    <button
+                      key={m.id}
+                      onClick={() => loadBulkEditForMember(m.id)}
+                      className="flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition"
+                      style={{
+                        borderColor: active ? m.color : "#cbd5e1",
+                        backgroundColor: active ? m.color : "#ffffff",
+                        color: active ? "#ffffff" : "#334155",
+                      }}
+                    >
+                      <span
+                        className="h-2 w-2 rounded-full"
+                        style={{
+                          backgroundColor: active ? "#ffffff" : m.color,
+                        }}
+                      />
+                      <span>{m.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const defaultDate = `${currentYearMonth}-01`;
+                    setBulkEditRows((prev) => [
+                      ...prev,
+                      {
+                        id: `shift-${Date.now()}-${Math.random()
+                          .toString(36)
+                          .slice(2, 6)}`,
+                        memberId: bulkEditMemberId,
+                        date: defaultDate,
+                        rawSymbol: "手動",
+                        label: "日勤",
+                        startTime: "08:30",
+                        endTime: "17:30",
+                        isOff: false,
+                        sourceWorkplace: "手動入力",
+                        updatedAt: new Date().toISOString(),
+                      },
+                    ]);
+                  }}
+                  className="flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>行を追加</span>
+                </button>
+                {bulkEditRows.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setBulkEditRows([])}
+                    className="rounded-lg border border-rose-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50"
+                  >
+                    この月を全クリア
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* テーブル本体 */}
+            <div className="flex-1 overflow-y-auto p-5">
+              {bulkEditRows.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 py-12 text-center text-xs text-slate-500">
+                  このアカウントの {currentYearMonth} のシフトは登録されていません。
+                </div>
+              ) : (
+                <div className="overflow-x-auto rounded-xl border border-slate-200">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-100 text-slate-700">
+                      <tr>
+                        <th className="px-3 py-2">日付</th>
+                        <th className="px-2 py-2">シフト名</th>
+                        <th className="px-2 py-2">区分</th>
+                        <th className="px-2 py-2">開始</th>
+                        <th className="px-2 py-2">終了</th>
+                        <th className="px-2 py-2">出典</th>
+                        <th className="px-2 py-2 text-right">削除</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {bulkEditRows.map((row, idx) => (
+                        <tr key={row.id} className="hover:bg-slate-50">
+                          <td className="px-3 py-2">
+                            <input
+                              type="date"
+                              value={row.date}
+                              onChange={(e) => {
+                                const next = [...bulkEditRows];
+                                next[idx] = { ...next[idx], date: e.target.value };
+                                setBulkEditRows(next);
+                              }}
+                              className="rounded border border-slate-300 px-2 py-1 text-xs"
+                            />
+                          </td>
+                          <td className="px-2 py-2">
+                            <input
+                              type="text"
+                              value={row.label}
+                              onChange={(e) => {
+                                const next = [...bulkEditRows];
+                                next[idx] = { ...next[idx], label: e.target.value };
+                                setBulkEditRows(next);
+                              }}
+                              className="w-28 rounded border border-slate-300 px-2 py-1 text-xs"
+                            />
+                          </td>
+                          <td className="px-2 py-2">
+                            <select
+                              value={row.isOff ? "off" : "work"}
+                              onChange={(e) => {
+                                const isOff = e.target.value === "off";
+                                const next = [...bulkEditRows];
+                                next[idx] = {
+                                  ...next[idx],
+                                  isOff,
+                                  startTime: isOff ? "" : next[idx].startTime || "08:30",
+                                  endTime: isOff ? "" : next[idx].endTime || "17:30",
+                                };
+                                setBulkEditRows(next);
+                              }}
+                              className="rounded border border-slate-300 px-1.5 py-1 text-xs"
+                            >
+                              <option value="work">出勤</option>
+                              <option value="off">休日</option>
+                            </select>
+                          </td>
+                          <td className="px-2 py-2">
+                            {!row.isOff && (
+                              <input
+                                type="time"
+                                value={row.startTime}
+                                onChange={(e) => {
+                                  const next = [...bulkEditRows];
+                                  next[idx] = {
+                                    ...next[idx],
+                                    startTime: e.target.value,
+                                  };
+                                  setBulkEditRows(next);
+                                }}
+                                className="rounded border border-slate-300 px-1.5 py-1 text-xs"
+                              />
+                            )}
+                          </td>
+                          <td className="px-2 py-2">
+                            {!row.isOff && (
+                              <input
+                                type="time"
+                                value={row.endTime}
+                                onChange={(e) => {
+                                  const next = [...bulkEditRows];
+                                  next[idx] = {
+                                    ...next[idx],
+                                    endTime: e.target.value,
+                                  };
+                                  setBulkEditRows(next);
+                                }}
+                                className="rounded border border-slate-300 px-1.5 py-1 text-xs"
+                              />
+                            )}
+                          </td>
+                          <td className="px-2 py-2 text-[11px] text-slate-500">
+                            {row.sourceWorkplace || "手動"}
+                          </td>
+                          <td className="px-2 py-2 text-right">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setBulkEditRows((prev) =>
+                                  prev.filter((_, i) => i !== idx)
+                                )
+                              }
+                              className="rounded p-1 text-rose-600 hover:bg-rose-50"
+                              title="この行を削除"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            {/* フッター */}
+            <div className="flex items-center justify-between border-t border-slate-200 px-5 py-3.5">
+              <span className="text-xs text-slate-500">
+                現在の件数: <strong>{bulkEditRows.length}件</strong>
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowBulkEditModal(false)}
+                  className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600"
+                >
+                  キャンセル
+                </button>
+                <button
+                  type="button"
+                  disabled={savingBulkEdit}
+                  onClick={handleSaveBulkEdit}
+                  className="flex items-center gap-1.5 rounded-lg bg-emerald-600 px-5 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  <Check className="h-4 w-4" />
+                  <span>変更を一括保存する</span>
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}
