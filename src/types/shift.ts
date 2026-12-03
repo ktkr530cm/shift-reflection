@@ -49,11 +49,14 @@ export interface ExtractedPersonShift {
   startTime: string;
   endTime: string;
   isOff: boolean;
+  note?: string; // 2段セルの下段備考など
+  needsReview?: boolean; // マスタ未登録の記号などの要確認フラグ
 }
 
 export interface ExtractedScheduleResult {
   workplaceTitle: string;
   yearMonth: string; // "YYYY-MM"
+  nextMonthEndDay?: number; // シフト表に翌月分が含まれる場合の翌月最終日（例: 1/1〜1/2なら 2）
   detectedPeople: {
     name: string;
     shifts: ExtractedPersonShift[];

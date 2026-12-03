@@ -1,8 +1,15 @@
 "use client";
 
-import { SessionProvider } from "next-auth/react";
-import React from "react";
+import React, { useEffect } from "react";
 
 export function Providers({ children }: { children: React.ReactNode }) {
-  return <SessionProvider>{children}</SessionProvider>;
+  useEffect(() => {
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {
+        // 開発環境やHTTP環境での登録失敗は無視
+      });
+    }
+  }, []);
+
+  return <>{children}</>;
 }

@@ -1,0 +1,33 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 夫婦2人のGoogleメールアドレスのみ読み書きを許可
+    // ※ Firebase Console の「Firestore Database > ルール」に貼り付ける際、
+    //   下記のメールアドレスを実際の夫婦2人のGmailアドレスに書き換えてください。
+    function isAllowedFamilyUser() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email in [
+          "ktkr.530cm@gmail.com",
+          "spouse.example@gmail.com"
+        ];
+    }
+
+    match /shifts/{shiftId} {
+      allow read, write: if isAllowedFamilyUser();
+    }
+
+    match /shift_masters/{masterId} {
+      allow read, write: if isAllowedFamilyUser();
+    }
+
+    match /ocr_presets/{presetId} {
+      allow read, write: if isAllowedFamilyUser();
+    }
+
+    match /family_members/{memberId} {
+      allow read, write: if isAllowedFamilyUser();
+    }
+  }
+}
