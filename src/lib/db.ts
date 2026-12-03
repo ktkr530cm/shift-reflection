@@ -29,6 +29,8 @@ const DEFAULT_MEMBERS: FamilyMember[] = [
     color: "#2563eb",
     roleLabel: "臨床工学科",
     defaultTargetName: "阿部",
+    fillWeekdayAsWork: true,
+    fillHolidayAsOff: true,
   },
 ];
 

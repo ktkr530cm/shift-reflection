@@ -1,3 +1,8 @@
+export type BlankDayRule =
+  | "none"
+  | "weekday_work_holiday_off"
+  | "holiday_blank_off";
+
 export interface FamilyMember {
   id: string;
   name: string;
@@ -5,6 +10,11 @@ export interface FamilyMember {
   color: string; // Tailwind or hex color e.g. "#3b82f6"
   roleLabel: string; // e.g. "パパ (病院勤務)", "ママ (スーパー)", "長女 (カフェバイト)"
   defaultTargetName?: string; // 勤務表画像に書かれている名前（例: "田中 太郎"）
+  blankDayRule?: BlankDayRule; // 後方互換用
+  fillWeekdayAsWork?: boolean; // 平日の未記載日を自動登録するか
+  weekdayBlankType?: "work" | "off"; // 平日の未記載日の種別（デフォルト: work=日勤）
+  fillHolidayAsOff?: boolean; // 土日祝日の未記載日を自動登録するか
+  holidayBlankType?: "off" | "work"; // 土日祝日の未記載日の種別（デフォルト: off=休日）
 }
 
 export interface ShiftSymbolMaster {

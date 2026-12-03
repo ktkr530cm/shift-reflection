@@ -121,7 +121,7 @@ ${kindHint}
   - 同一日に1人のスタッフが複数行に登場する場合は、日付ごとの別エントリまたは合体ラベル（例：「当直・早番」）として漏れなく出力してください。
   - 「阿部 (HBO)」「今井 (カテ)」「下平 (臨床)」のように人名の後ろにカッコ付きで業務補足がある場合は、スタッフ名（name）は純粋な氏名（「阿部」「今井」「下平」）に統一し、カッコ内の補足は normalizedLabel（例：「OPE早(HBO)」「日勤(臨床)」）や rawText に残してください。
   - セルに赤枠・ハイライト・太字などで強調されている人物（例：赤枠の「阿部」）がある場合は特に見落とさないよう注意深く読み取ってください。
-  - 「休み希望等」の行に書かれている文字が読める場合は、該当スタッフの isOff: true（normalizedLabel: "休み希望" や "有休" 等）として抽出してください。読めないほど小さい場合は無理に推測しないでください。
+  - 【最重要】一番下の「休み希望等」の行も必ず注意深く確認してください！上のシフト行（当直・早番・日勤等）に名前が書かれていない平日であっても、「休み希望等」の欄に該当スタッフ名（例：「阿部 年休」「阿部 希望休」「阿部 休」「阿部 リフ」や複数名の列記の中に「阿部」が含まれる場合）が記載されている日は、**必ずそのスタッフの休み（isOff: true、normalizedLabel: "休み希望" または記載された休暇名「年休」「希望休」「代休」等、rawText: セルの該当記述）として抽出してください**。「半休」「AM休」「PM休」などの場合は isOff: false のまま normalizedLabel に「午前休」「午後休」等を記載してください。
 
 ■ パターン3：週ごとの業務担当表（複数月ブロック＋列＝週・日付範囲＋行＝スタッフ氏名）
   - 例：上部に「担当表」、ブロックごとに「11月」「12月」「1月」の見出しがあり、列が「1週目 (11/1-11/7)」「2週目 (11/8-11/14)」「11/29-12/5」「12/27-1/2」「1/3-1/9」などの日付範囲、行がスタッフ氏名（笹岡、野村、下平、高橋、阿部、北原、唐澤、片桐、名取、今井、小牧、有賀など）、セルにその週の担当業務（「HD」「HBO」「OPE」「カテ」「カテ2nd」「臨床」「直明け」「保守」「使用後」「-」等）が入っている形式。
@@ -225,9 +225,10 @@ ${kindHint}
       required: ["workplaceTitle", "yearMonth", "detectedPeople"],
     };
 
-    // 503高負荷やレート制限(429)時に備えた自動バックオフ・リトライ (廃止された2.5系は除外し、3.8系のみ使用)
+    // 503高負荷やレート制限(429)時に備えた自動バックオフ・リトライ ＋ 利用可能モデルへの動的フォールバック
     const candidateModels = [
       "gemini-3.8-flash",
+      "gemini-3.8-flash-lite",
       "gemini-3.8-flash-lite-preview",
       "gemini-3.8-pro",
     ];
@@ -237,19 +238,19 @@ ${kindHint}
     let lastError: any = null;
     let useThinkingBudgetZero = true;
 
-    for (const modelName of candidateModels) {
-      const maxAttempts = modelName === "gemini-3.8-flash" ? 4 : 2;
+    const triedLog: string[] = [];
+
+    const tryGenerateWithModel = async (modelName: string, maxAttempts: number) => {
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         try {
           const config: any = {
             responseMimeType: "application/json",
             responseSchema,
           };
-          // 思考モードをオフにしてOCR構造化のレスポンスを高速化
           if (useThinkingBudgetZero && !modelName.includes("pro")) {
             config.thinkingConfig = { thinkingBudget: 0 };
           }
-          response = await ai.models.generateContent({
+          const res = await ai.models.generateContent({
             model: modelName,
             contents: [
               {
@@ -267,7 +268,7 @@ ${kindHint}
             ],
             config,
           });
-          break;
+          return res;
         } catch (err: any) {
           lastError = err;
           const msg = String(err?.message || "");
@@ -279,7 +280,6 @@ ${kindHint}
           ) {
             throw err;
           }
-          // thinkingConfig 非対応エラーの場合はオフにして即再試行
           if (msg.includes("thinking") && useThinkingBudgetZero) {
             useThinkingBudgetZero = false;
             continue;
@@ -296,28 +296,76 @@ ${kindHint}
 
           if (isOverloaded) {
             lastOverloadError = err;
+            triedLog.push(`${modelName}(503混雑)`);
+          } else if (isNotFound) {
+            triedLog.push(`${modelName}(404未提供)`);
+            return null;
+          } else {
+            triedLog.push(`${modelName}(エラー)`);
           }
 
-          if (isNotFound) {
-            // このモデル名が未提供の場合はすぐ次の候補へ
-            break;
-          }
           if (isOverloaded && attempt < maxAttempts) {
-            const waitMs = attempt * 1800; // 1.8秒, 3.6秒, 5.4秒...
+            const waitMs = attempt * 2500;
             await new Promise((r) => setTimeout(r, waitMs));
             continue;
           }
-          break;
+          return null;
         }
       }
+      return null;
+    };
+
+    for (const modelName of candidateModels) {
+      const maxAttempts = modelName === "gemini-3.8-flash" ? 2 : 1;
+      response = await tryGenerateWithModel(modelName, maxAttempts);
       if (response) break;
     }
 
+    // 上記候補がすべて503/404だった場合、APIキーで利用可能な別のGeminiモデルを動的に探して試行
     if (!response) {
+      try {
+        const pager = await ai.models.list();
+        const dynamicModels: string[] = [];
+        for await (const m of pager) {
+          const id = (m.name || "").replace(/^models\//, "");
+          const supportsGen =
+            !m.supportedActions ||
+            m.supportedActions.includes("generateContent");
+          if (
+            supportsGen &&
+            id.includes("gemini") &&
+            (id.includes("flash") || id.includes("pro")) &&
+            !id.includes("tts") &&
+            !id.includes("image") &&
+            !id.includes("2.5") &&
+            !id.includes("2.0") &&
+            !id.includes("1.5") &&
+            !candidateModels.includes(id)
+          ) {
+            dynamicModels.push(id);
+          }
+        }
+        for (const dynModel of dynamicModels.slice(0, 5)) {
+          response = await tryGenerateWithModel(dynModel, 1);
+          if (response) break;
+        }
+      } catch {
+        // モデル一覧取得に失敗した場合は無視して元のエラーを返す
+      }
+    }
+
+    if (!response) {
+      if (lastOverloadError) {
+        return NextResponse.json(
+          {
+            error: `現在Google側のGemini APIサーバーが一時的に混雑しています（503エラー）。数秒〜10秒ほど待ってから再度お試しください。[試行モデル: ${triedLog.join(", ")}]`,
+          },
+          { status: 503 }
+        );
+      }
       throw (
-        lastOverloadError ||
         lastError ||
-        new Error("Gemini APIサーバーが一時的に混雑しています（503）。数秒後にもう一度お試しください。")
+        new Error("画像の解析に失敗しました。時間をおいて再度お試しください。")
       );
     }
 

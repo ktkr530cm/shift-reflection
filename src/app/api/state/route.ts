@@ -71,6 +71,38 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true, db });
     }
 
+    if (body.action === "bulkUpdateMemberMonthShifts") {
+      const { memberId, yearMonth, shifts } = body as {
+        memberId: string;
+        yearMonth: string;
+        shifts: Omit<ShiftEntry, "updatedAt">[];
+      };
+      if (!memberId || !yearMonth) {
+        return NextResponse.json(
+          { error: "memberId and yearMonth are required" },
+          { status: 400 }
+        );
+      }
+      const prefix = `${yearMonth}-`;
+      // 対象メンバー・対象月の既存シフトを除外し、編集後のリストで置き換える
+      db.shifts = db.shifts.filter(
+        (s) => !(s.memberId === memberId && s.date.startsWith(prefix))
+      );
+      const nowIso = new Date().toISOString();
+      for (const item of shifts || []) {
+        db.shifts.push({
+          ...item,
+          id:
+            item.id ||
+            `shift-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          memberId,
+          updatedAt: nowIso,
+        });
+      }
+      saveDb(db);
+      return NextResponse.json({ ok: true, db });
+    }
+
     if (body.action === "saveMember") {
       const member: FamilyMember = body.member;
       const idx = db.members.findIndex((m) => m.id === member.id);
