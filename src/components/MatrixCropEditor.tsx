@@ -23,6 +23,7 @@ interface MatrixCropEditorProps {
   targetPersonKey?: string;
   customApiKey?: string;
   enabled: boolean;
+  splitPanels?: boolean;
   onToggleEnabled: (enabled: boolean) => void;
   onStitchedChange: (stitchedDataUrl: string | null) => void;
 }
@@ -32,6 +33,7 @@ export default function MatrixCropEditor({
   targetPersonKey,
   customApiKey,
   enabled,
+  splitPanels = true,
   onToggleEnabled,
   onStitchedChange,
 }: MatrixCropEditorProps) {
@@ -132,25 +134,21 @@ export default function MatrixCropEditor({
       const hHeight = Math.max(12, hBot - hTop);
       const rHeight = Math.max(12, rBot - rTop);
       const dividerHeight = 3;
+      const stripH = hHeight + dividerHeight + rHeight;
 
-      const canvas = document.createElement("canvas");
-      canvas.width = w;
-      canvas.height = hHeight + dividerHeight + rHeight;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return;
+      // まず1本の横長ストリップ（ヘッダー＋赤線＋対象者行）を作成
+      const stripCanvas = document.createElement("canvas");
+      stripCanvas.width = w;
+      stripCanvas.height = stripH;
+      const stripCtx = stripCanvas.getContext("2d");
+      if (!stripCtx) return;
 
-      ctx.fillStyle = "#ffffff";
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-      // ① 日付ヘッダー行
-      ctx.drawImage(img, 0, hTop, w, hHeight, 0, 0, w, hHeight);
-
-      // 区切り線
-      ctx.fillStyle = "#ef4444";
-      ctx.fillRect(0, hHeight, w, dividerHeight);
-
-      // ② 対象者行
-      ctx.drawImage(
+      stripCtx.fillStyle = "#ffffff";
+      stripCtx.fillRect(0, 0, w, stripH);
+      stripCtx.drawImage(img, 0, hTop, w, hHeight, 0, 0, w, hHeight);
+      stripCtx.fillStyle = "#ef4444";
+      stripCtx.fillRect(0, hHeight, w, dividerHeight);
+      stripCtx.drawImage(
         img,
         0,
         rTop,
@@ -162,7 +160,54 @@ export default function MatrixCropEditor({
         rHeight
       );
 
-      const stitched = canvas.toDataURL("image/jpeg", 0.92);
+      // 1B（週ごとの担当表など列数が少ない表）は列の途中で切れないよう1本ストリップのまま出力
+      if (!splitPanels) {
+        const stitched = stripCanvas.toDataURL("image/jpeg", 0.94);
+        setStitchedPreview(stitched);
+        onStitchedChange(stitched);
+        return;
+      }
+
+      // 31〜34列の超横長画像だとAIの視覚エンコーダで1列が潰れて列ズレしやすいため、
+      // 前半（0〜56%）と後半（47〜100%）の2段に拡大分割して縦に積む（約2倍の解像度＆1段17列でズレ防止）
+      const p1Start = 0;
+      const p1Width = Math.round(w * 0.56);
+      const p2Start = Math.round(w * 0.47);
+      const p2Width = w - p2Start;
+      const panelGap = 14;
+      const outW = Math.max(p1Width, p2Width);
+      const outH = stripH * 2 + panelGap;
+
+      const canvas = document.createElement("canvas");
+      canvas.width = outW;
+      canvas.height = outH;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, outW, outH);
+
+      // 上段ブロック（前半: 氏名＋1日〜中旬）
+      ctx.drawImage(stripCanvas, p1Start, 0, p1Width, stripH, 0, 0, p1Width, stripH);
+
+      // パネル区切り帯（青）
+      ctx.fillStyle = "#1d4ed8";
+      ctx.fillRect(0, stripH, outW, panelGap);
+
+      // 下段ブロック（後半: 中旬〜月末・翌月）
+      ctx.drawImage(
+        stripCanvas,
+        p2Start,
+        0,
+        p2Width,
+        stripH,
+        0,
+        stripH + panelGap,
+        p2Width,
+        stripH
+      );
+
+      const stitched = canvas.toDataURL("image/jpeg", 0.94);
       setStitchedPreview(stitched);
       onStitchedChange(stitched);
     };
@@ -171,7 +216,7 @@ export default function MatrixCropEditor({
     return () => {
       cancelled = true;
     };
-  }, [enabled, imageDataUrl, ranges, onStitchedChange]);
+  }, [enabled, imageDataUrl, ranges, splitPanels, onStitchedChange]);
 
   const getPctFromClientY = (clientY: number): number => {
     const el = imgContainerRef.current;
@@ -363,178 +408,182 @@ export default function MatrixCropEditor({
             </div>
           )}
 
-          {/* ドラッグ可能な元画像＋2つの帯オーバーレイ */}
-          <div
-            ref={imgContainerRef}
-            onPointerDown={handlePointerDown}
-            onPointerMove={handlePointerMove}
-            onPointerUp={handlePointerUp}
-            className="relative cursor-ns-resize select-none overflow-hidden rounded-lg border border-slate-300 bg-slate-900 touch-none"
-          >
-            <img
-              src={imageDataUrl}
-              alt="切り出し指定用の勤務表"
-              draggable={false}
-              className="block w-full h-auto pointer-events-none"
-            />
-            {/* ① 日付ヘッダー行（青枠） */}
+          <div className="grid grid-cols-2 items-start gap-3">
+            {/* 左：ドラッグ可能な元画像＋2つの帯オーバーレイ */}
             <div
-              className="pointer-events-none absolute left-0 right-0 border-y-2 border-blue-500 bg-blue-500/20"
-              style={{
-                top: `${Math.min(ranges.headerTop, ranges.headerBottom)}%`,
-                height: `${Math.max(
-                  1,
-                  Math.abs(ranges.headerBottom - ranges.headerTop)
-                )}%`,
-              }}
+              ref={imgContainerRef}
+              onPointerDown={handlePointerDown}
+              onPointerMove={handlePointerMove}
+              onPointerUp={handlePointerUp}
+              className="relative cursor-ns-resize select-none overflow-hidden rounded-lg border border-slate-300 bg-slate-900 touch-none"
             >
-              <div className="absolute -top-1 left-1/2 h-1.5 w-10 -translate-x-1/2 rounded-full bg-blue-600 shadow-xs" />
-              <span className="inline-block rounded-br bg-blue-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
-                ① 日付行
-              </span>
-              <div className="absolute -bottom-1 left-1/2 h-1.5 w-10 -translate-x-1/2 rounded-full bg-blue-600 shadow-xs" />
+              <img
+                src={imageDataUrl}
+                alt="切り出し指定用の勤務表"
+                draggable={false}
+                className="block w-full h-auto pointer-events-none"
+              />
+              {/* ① 日付ヘッダー行（青枠） */}
+              <div
+                className="pointer-events-none absolute left-0 right-0 border-y-2 border-blue-500 bg-blue-500/20"
+                style={{
+                  top: `${Math.min(ranges.headerTop, ranges.headerBottom)}%`,
+                  height: `${Math.max(
+                    1,
+                    Math.abs(ranges.headerBottom - ranges.headerTop)
+                  )}%`,
+                }}
+              >
+                <div className="absolute -top-1 left-1/2 h-1.5 w-10 -translate-x-1/2 rounded-full bg-blue-600 shadow-xs" />
+                <span className="inline-block rounded-br bg-blue-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                  ① 日付行
+                </span>
+                <div className="absolute -bottom-1 left-1/2 h-1.5 w-10 -translate-x-1/2 rounded-full bg-blue-600 shadow-xs" />
+              </div>
+              {/* ② 対象スタッフ行（赤枠） */}
+              <div
+                className="pointer-events-none absolute left-0 right-0 border-y-2 border-rose-500 bg-rose-500/25"
+                style={{
+                  top: `${Math.min(ranges.rowTop, ranges.rowBottom)}%`,
+                  height: `${Math.max(
+                    1,
+                    Math.abs(ranges.rowBottom - ranges.rowTop)
+                  )}%`,
+                }}
+              >
+                <div className="absolute -top-1 left-1/2 h-1.5 w-10 -translate-x-1/2 rounded-full bg-rose-600 shadow-xs" />
+                <span className="inline-block rounded-br bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                  ② 対象者行
+                </span>
+                <div className="absolute -bottom-1 left-1/2 h-1.5 w-10 -translate-x-1/2 rounded-full bg-rose-600 shadow-xs" />
+              </div>
             </div>
-            {/* ② 対象スタッフ行（赤枠） */}
-            <div
-              className="pointer-events-none absolute left-0 right-0 border-y-2 border-rose-500 bg-rose-500/25"
-              style={{
-                top: `${Math.min(ranges.rowTop, ranges.rowBottom)}%`,
-                height: `${Math.max(
-                  1,
-                  Math.abs(ranges.rowBottom - ranges.rowTop)
-                )}%`,
-              }}
-            >
-              <div className="absolute -top-1 left-1/2 h-1.5 w-10 -translate-x-1/2 rounded-full bg-rose-600 shadow-xs" />
-              <span className="inline-block rounded-br bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
-                ② 対象者行
-              </span>
-              <div className="absolute -bottom-1 left-1/2 h-1.5 w-10 -translate-x-1/2 rounded-full bg-rose-600 shadow-xs" />
+
+            {/* 右：結合プレビュー ＋ 微調整スライダー */}
+            <div className="space-y-2.5 sticky top-4">
+              {stitchedPreview && (
+                <div className="space-y-1">
+                  <div className="text-[11px] font-bold text-emerald-700">
+                    ✨ AIへ送信する結合プレビュー（日付行＋対象者行のみ）
+                  </div>
+                  <div className="overflow-x-auto rounded-lg border-2 border-emerald-400 bg-white p-1">
+                    <img
+                      src={stitchedPreview}
+                      alt="結合プレビュー"
+                      className="w-full h-auto"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* 微調整スライダー */}
+              <div className="grid grid-cols-1 gap-2 rounded-lg border border-slate-200 bg-white p-2.5 text-[10px] sm:grid-cols-2">
+                <div className="space-y-1">
+                  <div className="font-bold text-blue-700">
+                    ① 日付行 ({ranges.headerTop.toFixed(1)}% 〜{" "}
+                    {ranges.headerBottom.toFixed(1)}%)
+                  </div>
+                  <label className="flex items-center gap-1.5">
+                    <span className="w-6 text-slate-500">位置</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={Math.max(
+                        0,
+                        100 - Math.max(1, ranges.headerBottom - ranges.headerTop)
+                      )}
+                      step={0.2}
+                      value={ranges.headerTop}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        setRanges((p) => {
+                          const h = Math.max(1, p.headerBottom - p.headerTop);
+                          const top = Math.max(0, Math.min(100 - h, v));
+                          return {
+                            ...p,
+                            headerTop: Math.round(top * 10) / 10,
+                            headerBottom: Math.round((top + h) * 10) / 10,
+                          };
+                        });
+                      }}
+                      className="w-full accent-blue-600"
+                    />
+                  </label>
+                  <label className="flex items-center gap-1.5">
+                    <span className="w-6 text-slate-500">高さ</span>
+                    <input
+                      type="range"
+                      min={1}
+                      max={20}
+                      step={0.2}
+                      value={Math.max(1, ranges.headerBottom - ranges.headerTop)}
+                      onChange={(e) => {
+                        const h = Number(e.target.value);
+                        setRanges((p) => ({
+                          ...p,
+                          headerBottom:
+                            Math.round(Math.min(100, p.headerTop + h) * 10) / 10,
+                        }));
+                      }}
+                      className="w-full accent-blue-600"
+                    />
+                  </label>
+                </div>
+
+                <div className="space-y-1">
+                  <div className="font-bold text-rose-700">
+                    ② 対象者行 ({ranges.rowTop.toFixed(1)}% 〜{" "}
+                    {ranges.rowBottom.toFixed(1)}%)
+                  </div>
+                  <label className="flex items-center gap-1.5">
+                    <span className="w-6 text-slate-500">位置</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={Math.max(
+                        0,
+                        100 - Math.max(1, ranges.rowBottom - ranges.rowTop)
+                      )}
+                      step={0.2}
+                      value={ranges.rowTop}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        setRanges((p) => {
+                          const h = Math.max(1, p.rowBottom - p.rowTop);
+                          const top = Math.max(0, Math.min(100 - h, v));
+                          return {
+                            ...p,
+                            rowTop: Math.round(top * 10) / 10,
+                            rowBottom: Math.round((top + h) * 10) / 10,
+                          };
+                        });
+                      }}
+                      className="w-full accent-rose-600"
+                    />
+                  </label>
+                  <label className="flex items-center gap-1.5">
+                    <span className="w-6 text-slate-500">高さ</span>
+                    <input
+                      type="range"
+                      min={1}
+                      max={20}
+                      step={0.2}
+                      value={Math.max(1, ranges.rowBottom - ranges.rowTop)}
+                      onChange={(e) => {
+                        const h = Number(e.target.value);
+                        setRanges((p) => ({
+                          ...p,
+                          rowBottom:
+                            Math.round(Math.min(100, p.rowTop + h) * 10) / 10,
+                        }));
+                      }}
+                      className="w-full accent-rose-600"
+                    />
+                  </label>
+                </div>
+              </div>
             </div>
           </div>
-
-          {/* 微調整スライダー */}
-          <div className="grid grid-cols-2 gap-2 rounded-lg border border-slate-200 bg-white p-2 text-[10px]">
-            <div className="space-y-1">
-              <div className="font-bold text-blue-700">
-                ① 日付行 ({ranges.headerTop.toFixed(1)}% 〜{" "}
-                {ranges.headerBottom.toFixed(1)}%)
-              </div>
-              <label className="flex items-center gap-1.5">
-                <span className="w-6 text-slate-500">位置</span>
-                <input
-                  type="range"
-                  min={0}
-                  max={Math.max(
-                    0,
-                    100 - Math.max(1, ranges.headerBottom - ranges.headerTop)
-                  )}
-                  step={0.2}
-                  value={ranges.headerTop}
-                  onChange={(e) => {
-                    const v = Number(e.target.value);
-                    setRanges((p) => {
-                      const h = Math.max(1, p.headerBottom - p.headerTop);
-                      const top = Math.max(0, Math.min(100 - h, v));
-                      return {
-                        ...p,
-                        headerTop: Math.round(top * 10) / 10,
-                        headerBottom: Math.round((top + h) * 10) / 10,
-                      };
-                    });
-                  }}
-                  className="w-full accent-blue-600"
-                />
-              </label>
-              <label className="flex items-center gap-1.5">
-                <span className="w-6 text-slate-500">高さ</span>
-                <input
-                  type="range"
-                  min={1}
-                  max={20}
-                  step={0.2}
-                  value={Math.max(1, ranges.headerBottom - ranges.headerTop)}
-                  onChange={(e) => {
-                    const h = Number(e.target.value);
-                    setRanges((p) => ({
-                      ...p,
-                      headerBottom:
-                        Math.round(Math.min(100, p.headerTop + h) * 10) / 10,
-                    }));
-                  }}
-                  className="w-full accent-blue-600"
-                />
-              </label>
-            </div>
-
-            <div className="space-y-1">
-              <div className="font-bold text-rose-700">
-                ② 対象者行 ({ranges.rowTop.toFixed(1)}% 〜{" "}
-                {ranges.rowBottom.toFixed(1)}%)
-              </div>
-              <label className="flex items-center gap-1.5">
-                <span className="w-6 text-slate-500">位置</span>
-                <input
-                  type="range"
-                  min={0}
-                  max={Math.max(
-                    0,
-                    100 - Math.max(1, ranges.rowBottom - ranges.rowTop)
-                  )}
-                  step={0.2}
-                  value={ranges.rowTop}
-                  onChange={(e) => {
-                    const v = Number(e.target.value);
-                    setRanges((p) => {
-                      const h = Math.max(1, p.rowBottom - p.rowTop);
-                      const top = Math.max(0, Math.min(100 - h, v));
-                      return {
-                        ...p,
-                        rowTop: Math.round(top * 10) / 10,
-                        rowBottom: Math.round((top + h) * 10) / 10,
-                      };
-                    });
-                  }}
-                  className="w-full accent-rose-600"
-                />
-              </label>
-              <label className="flex items-center gap-1.5">
-                <span className="w-6 text-slate-500">高さ</span>
-                <input
-                  type="range"
-                  min={1}
-                  max={20}
-                  step={0.2}
-                  value={Math.max(1, ranges.rowBottom - ranges.rowTop)}
-                  onChange={(e) => {
-                    const h = Number(e.target.value);
-                    setRanges((p) => ({
-                      ...p,
-                      rowBottom:
-                        Math.round(Math.min(100, p.rowTop + h) * 10) / 10,
-                    }));
-                  }}
-                  className="w-full accent-rose-600"
-                />
-              </label>
-            </div>
-          </div>
-
-          {/* 結合プレビュー */}
-          {stitchedPreview && (
-            <div className="space-y-1">
-              <div className="text-[11px] font-bold text-emerald-700">
-                ✨ AIへ送信する結合プレビュー（日付行＋対象者行のみ）
-              </div>
-              <div className="overflow-x-auto rounded-lg border-2 border-emerald-400 bg-white p-1">
-                <img
-                  src={stitchedPreview}
-                  alt="結合プレビュー"
-                  className="w-full h-auto"
-                />
-              </div>
-            </div>
-          )}
         </div>
       )}
     </div>

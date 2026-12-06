@@ -109,6 +109,11 @@ export default function HomePage() {
   );
   const [weeklyImage, setWeeklyImage] = useState<string | null>(null);
   const [weeklyMimeType, setWeeklyMimeType] = useState<string>("image/png");
+  const [weeklyMatrixCropEnabled, setWeeklyMatrixCropEnabled] =
+    useState<boolean>(false);
+  const [stitchedWeeklyImage, setStitchedWeeklyImage] = useState<string | null>(
+    null
+  );
   const [targetPersonHint, setTargetPersonHint] = useState<string>("");
   const [analyzingKind, setAnalyzingKind] = useState<"daily" | "weekly" | null>(
     null
@@ -134,8 +139,7 @@ export default function HomePage() {
   // 手動シフト追加フォーム用
   const [manualMemberId, setManualMemberId] = useState<string>("member-1");
   const [manualLabel, setManualLabel] = useState<string>("日勤");
-  const [manualStartTime, setManualStartTime] = useState<string>("08:30");
-  const [manualEndTime, setManualEndTime] = useState<string>("17:30");
+  const [manualNote, setManualNote] = useState<string>("");
   const [manualIsOff, setManualIsOff] = useState<boolean>(false);
 
   // 家族メンバー追加・編集フォーム
@@ -624,12 +628,17 @@ export default function HomePage() {
   // Gemini APIによる画像解析（勤務表 / 担当表）
   const handleAnalyzeWithGemini = async (kind: "daily" | "weekly") => {
     const useCropped =
-      kind === "daily" && matrixCropEnabled && Boolean(stitchedDailyImage);
-    const imageBase64 = useCropped
-      ? stitchedDailyImage
-      : kind === "daily"
-        ? dailyImage
-        : weeklyImage;
+      kind === "daily"
+        ? matrixCropEnabled && Boolean(stitchedDailyImage)
+        : weeklyMatrixCropEnabled && Boolean(stitchedWeeklyImage);
+    const imageBase64 =
+      kind === "daily"
+        ? useCropped
+          ? stitchedDailyImage
+          : dailyImage
+        : useCropped
+          ? stitchedWeeklyImage
+          : weeklyImage;
     const mimeType = useCropped
       ? "image/jpeg"
       : kind === "daily"
@@ -664,10 +673,7 @@ export default function HomePage() {
       const normalizedTitle =
         result.workplaceTitle ||
         (kind === "weekly" ? "週ごとの担当表" : "勤務予定表");
-      setExtractedResult({
-        ...result,
-        workplaceTitle: normalizedTitle,
-      });
+
       if (result.detectedPeople && result.detectedPeople.length > 0) {
         const hintMatch = targetPersonHint
           ? result.detectedPeople.find((p) =>
@@ -676,9 +682,57 @@ export default function HomePage() {
               .includes(targetPersonHint.replace(/\s+/g, ""))
           )
           : null;
-        setSelectedExtractedPersonName(
-          hintMatch ? hintMatch.name : result.detectedPeople[0].name
-        );
+        const selectedPerson = hintMatch || result.detectedPeople[0];
+
+        // 1A（勤務表）の解析結果が既にプレビューにある状態で 1B（担当表）を解析した場合は、
+        // 該当する担当を「出勤日の右側（note）」へそのまま統合（休日は除外）
+        if (
+          kind === "weekly" &&
+          extractedResult &&
+          !extractedResult.workplaceTitle?.includes("担当表") &&
+          editableShifts.length > 0
+        ) {
+          const dutyByDate = new Map<string, string>();
+          for (const s of selectedPerson.shifts) {
+            const duty = (s.normalizedLabel || s.rawText || "")
+              .replace(/^週:/, "")
+              .trim();
+            if (!duty || s.isOff || duty === "休み" || duty === "休日") continue;
+            const prev = dutyByDate.get(s.date);
+            dutyByDate.set(
+              s.date,
+              prev && !prev.includes(duty) ? `${prev}・${duty}` : duty
+            );
+          }
+
+          let mergedCount = 0;
+          const mergedRows = editableShifts.map((row) => {
+            if (row.isOff) return row; // 休日には反映しない
+            const duty = dutyByDate.get(row.date);
+            if (!duty) return row;
+            mergedCount += 1;
+            const nextNote = row.note
+              ? row.note.includes(duty)
+                ? row.note
+                : `${row.note}・${duty}`
+              : duty;
+            return { ...row, note: nextNote };
+          });
+
+          if (mergedCount > 0) {
+            setEditableShifts(mergedRows);
+            showToast(
+              `担当表の業務（${mergedCount}件）を出勤日の右側備考に統合しました（休日は除外）！`
+            );
+            return;
+          }
+        }
+
+        setExtractedResult({
+          ...result,
+          workplaceTitle: normalizedTitle,
+        });
+        setSelectedExtractedPersonName(selectedPerson.name);
         showToast(
           `Gemini AIが${kind === "weekly" ? "担当表" : "勤務表"
           }から ${result.detectedPeople.length} 名のスタッフを検出しました！`
@@ -713,18 +767,80 @@ export default function HomePage() {
     try {
       const targetMember = db.members.find((m) => m.id === targetFamilyMemberId);
       const memberName = targetMember?.name || "メンバー";
-      const payload = editableShifts.map((s) => ({
-        memberId: targetFamilyMemberId,
-        memberName,
-        date: s.date,
-        rawSymbol: s.rawText,
-        label: s.normalizedLabel,
-        startTime: s.isOff ? "" : s.startTime,
-        endTime: s.isOff ? "" : s.endTime,
-        isOff: s.isOff,
-        ...(s.note ? { note: s.note } : {}),
-        sourceWorkplace: extractedResult?.workplaceTitle || "画像取り込み",
-      }));
+      const isWeeklyDuty = Boolean(
+        extractedResult?.workplaceTitle?.includes("担当表")
+      );
+
+      let payload;
+      if (isWeeklyDuty) {
+        // 1B（担当表）を単独反映する場合: 既存の出勤日シフトの note（枠内右側）へ統合し、休日はスキップ
+        const existingByDate = new Map(
+          db.shifts
+            .filter((s) => s.memberId === targetFamilyMemberId)
+            .map((s) => [s.date, s])
+        );
+        payload = editableShifts.flatMap((s) => {
+          const duty = (s.note || s.normalizedLabel || s.rawText || "")
+            .replace(/^週:/, "")
+            .trim();
+          if (!duty || s.isOff || duty === "休み" || duty === "休日") return [];
+          const existing = existingByDate.get(s.date);
+          if (existing?.isOff) return []; // 休日には反映しない
+          if (existing) {
+            const mergedNote = existing.note
+              ? existing.note.includes(duty)
+                ? existing.note
+                : `${existing.note}・${duty}`
+              : duty;
+            return [
+              {
+                memberId: targetFamilyMemberId,
+                memberName,
+                date: s.date,
+                rawSymbol: existing.rawSymbol,
+                label: existing.label,
+                startTime: existing.startTime,
+                endTime: existing.endTime,
+                isOff: false,
+                note: mergedNote,
+                sourceWorkplace: existing.sourceWorkplace || "勤務予定表",
+              },
+            ];
+          }
+          return [
+            {
+              memberId: targetFamilyMemberId,
+              memberName,
+              date: s.date,
+              rawSymbol: "日勤",
+              label: "日勤",
+              startTime: "",
+              endTime: "",
+              isOff: false,
+              note: duty,
+              sourceWorkplace: extractedResult?.workplaceTitle || "週ごとの担当表",
+            },
+          ];
+        });
+      } else {
+        payload = editableShifts.map((s) => ({
+          memberId: targetFamilyMemberId,
+          memberName,
+          date: s.date,
+          rawSymbol: s.rawText,
+          label: s.normalizedLabel,
+          startTime: s.isOff ? "" : s.startTime,
+          endTime: s.isOff ? "" : s.endTime,
+          isOff: s.isOff,
+          ...(s.note ? { note: s.note } : {}),
+          sourceWorkplace: extractedResult?.workplaceTitle || "画像取り込み",
+        }));
+      }
+
+      if (payload.length === 0) {
+        showToast("出勤日に該当する担当データがありませんでした（休日は除外）");
+        return;
+      }
 
       await batchUpsertShifts(payload);
 
@@ -765,6 +881,19 @@ export default function HomePage() {
     }
   };
 
+  // 日付・アカウント枠クリックで編集モーダルを開く（対象シフトの内容をフォームへ反映）
+  const openShiftEditModal = (dateStr: string, shift?: ShiftEntry) => {
+    if (shift) {
+      setManualMemberId(shift.memberId);
+      setManualLabel(shift.label);
+      setManualNote(shift.note || "");
+      setManualIsOff(shift.isOff);
+    } else {
+      setManualNote("");
+    }
+    setSelectedDateModal(dateStr);
+  };
+
   // 日付モーダルからの単発シフト追加
   const handleAddManualShift = async () => {
     if (!selectedDateModal || !manualMemberId || !db) return;
@@ -777,9 +906,10 @@ export default function HomePage() {
           date: selectedDateModal,
           rawSymbol: manualLabel,
           label: manualLabel,
-          startTime: manualIsOff ? "" : manualStartTime,
-          endTime: manualIsOff ? "" : manualEndTime,
+          startTime: "",
+          endTime: "",
           isOff: manualIsOff,
+          ...(manualNote.trim() ? { note: manualNote.trim() } : {}),
           sourceWorkplace: "手動入力",
         },
       ]);
@@ -1485,41 +1615,65 @@ export default function HomePage() {
                             );
                             if (!member) return null;
 
+                            const isSecondLineNote =
+                              Boolean(shift.note) &&
+                              (shift.isOff ||
+                                /休み希望|年休|希望休|有給|代休|振休|育短休|半休|午前休|午後休|会議|カンファ|勉強会|出張|学会|研修/.test(
+                                  `${shift.label} ${shift.note || ""}`
+                                ));
+
                             return (
                               <div
                                 key={shift.id}
-                                className="flex flex-col rounded border px-1 py-0.5 text-[9px] leading-tight shadow-2xs sm:rounded-md sm:px-1.5 sm:py-1 sm:text-[11px]"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (cell.dateStr) {
+                                    openShiftEditModal(cell.dateStr, shift);
+                                  }
+                                }}
+                                className="flex flex-col rounded border bg-white px-1 py-0.5 text-[9px] leading-tight shadow-2xs transition hover:ring-2 hover:ring-blue-400/50 sm:rounded-md sm:px-1.5 sm:py-1 sm:text-[11px]"
                                 style={{
-                                  borderColor: `${member.color}40`,
-                                  backgroundColor: `${member.color}12`,
+                                  borderColor: `${member.color}60`,
                                 }}
                               >
                                 <div className="flex items-center justify-between gap-0.5 sm:gap-1">
-                                  <span
-                                    className="hidden truncate font-bold sm:inline"
-                                    style={{ color: member.color }}
-                                  >
-                                    {member.name.split("（")[0]}
-                                  </span>
-                                  <span
-                                    className="h-1.5 w-1.5 shrink-0 rounded-full sm:hidden"
-                                    style={{ backgroundColor: member.color }}
-                                  />
-                                  <span
-                                    className={`w-full truncate rounded px-0.5 text-center font-semibold sm:w-auto sm:px-1 sm:text-left ${shift.isOff
-                                      ? "bg-red-600 text-white"
-                                      : "bg-slate-200 text-black"
-                                      }`}
-                                  >
-                                    {shift.label}
-                                  </span>
-                                </div>
-                                {!shift.isOff &&
-                                  (shift.startTime || shift.endTime) && (
-                                    <div className="mt-0.5 hidden text-[10px] font-medium text-slate-600 sm:block">
-                                      {shift.startTime}〜{shift.endTime}
-                                    </div>
+                                  <div className="flex min-w-0 items-center gap-0.5 sm:gap-1">
+                                    <span
+                                      className="hidden shrink-0 truncate font-bold sm:inline"
+                                      style={{ color: member.color }}
+                                    >
+                                      {member.name.split("（")[0]}
+                                    </span>
+                                    <span
+                                      className="h-1.5 w-1.5 shrink-0 rounded-full sm:hidden"
+                                      style={{ backgroundColor: member.color }}
+                                    />
+                                    <span
+                                      className={`truncate rounded px-1 text-center font-semibold ${shift.isOff
+                                        ? "bg-red-600 text-white"
+                                        : "bg-slate-200 text-black"
+                                        }`}
+                                    >
+                                      {shift.label}
+                                    </span>
+                                  </div>
+                                  {shift.note && !isSecondLineNote && (
+                                    <span
+                                      className="max-w-[4.5rem] shrink-0 truncate text-right text-[9px] font-medium text-slate-700 sm:max-w-[6rem] sm:text-[10px]"
+                                      title={shift.note}
+                                    >
+                                      {shift.note}
+                                    </span>
                                   )}
+                                </div>
+                                {shift.note && isSecondLineNote && (
+                                  <div
+                                    className="mt-0.5 truncate text-[8px] leading-tight text-slate-600 sm:text-[9px]"
+                                    title={shift.note}
+                                  >
+                                    {shift.note}
+                                  </div>
+                                )}
                               </div>
                             );
                           })}
@@ -1586,42 +1740,61 @@ export default function HomePage() {
                                 (mb) => mb.id === shift.memberId
                               );
                               if (!member) return null;
+                              const isSecondLineNote =
+                                Boolean(shift.note) &&
+                                (shift.isOff ||
+                                  /休み希望|年休|希望休|有給|代休|振休|育短休|半休|午前休|午後休|会議|カンファ|勉強会|出張|学会|研修/.test(
+                                    `${shift.label} ${shift.note || ""}`
+                                  ));
                               return (
                                 <div
                                   key={shift.id}
-                                  className="flex items-center justify-between gap-2 rounded-xl border px-3 py-2"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (cell.dateStr) {
+                                      openShiftEditModal(cell.dateStr, shift);
+                                    }
+                                  }}
+                                  className="flex cursor-pointer flex-col gap-1 rounded-xl border bg-white px-3 py-2 transition hover:ring-2 hover:ring-blue-400/50"
                                   style={{
-                                    borderColor: `${member.color}40`,
-                                    backgroundColor: `${member.color}10`,
+                                    borderColor: `${member.color}60`,
                                   }}
                                 >
-                                  <div className="flex items-center gap-2 min-w-0">
-                                    <span
-                                      className="h-2.5 w-2.5 shrink-0 rounded-full"
-                                      style={{ backgroundColor: member.color }}
-                                    />
-                                    <span
-                                      className="truncate text-xs font-bold"
-                                      style={{ color: member.color }}
-                                    >
-                                      {member.name}
-                                    </span>
-                                    <span
-                                      className={`shrink-0 rounded px-2 py-0.5 text-xs font-bold ${shift.isOff
-                                        ? "bg-red-600 text-white"
-                                        : "bg-slate-200 text-black"
-                                        }`}
-                                    >
-                                      {shift.label}
-                                    </span>
+                                  <div className="flex items-center justify-between gap-2">
+                                    <div className="flex items-center gap-2 min-w-0">
+                                      <span
+                                        className="h-2.5 w-2.5 shrink-0 rounded-full"
+                                        style={{ backgroundColor: member.color }}
+                                      />
+                                      <span
+                                        className="truncate text-xs font-bold"
+                                        style={{ color: member.color }}
+                                      >
+                                        {member.name}
+                                      </span>
+                                      <span
+                                        className={`shrink-0 rounded px-2 py-0.5 text-xs font-bold ${shift.isOff
+                                          ? "bg-red-600 text-white"
+                                          : "bg-slate-200 text-black"
+                                          }`}
+                                      >
+                                        {shift.label}
+                                      </span>
+                                      {shift.note && !isSecondLineNote && (
+                                        <span className="truncate rounded bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-800 border border-amber-200">
+                                          {shift.note}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="shrink-0 text-right text-[11px] font-medium text-slate-600">
+                                      {shift.isOff ? "休日" : "出勤"}
+                                    </div>
                                   </div>
-                                  <div className="shrink-0 text-right text-[11px] font-medium text-slate-600">
-                                    {shift.isOff
-                                      ? "休日"
-                                      : shift.startTime || shift.endTime
-                                        ? `${shift.startTime}〜${shift.endTime}`
-                                        : ""}
-                                  </div>
+                                  {shift.note && isSecondLineNote && (
+                                    <div className="pl-4 text-[10px] leading-tight text-slate-600">
+                                      {shift.note}
+                                    </div>
+                                  )}
                                 </div>
                               );
                             })
@@ -1637,55 +1810,58 @@ export default function HomePage() {
 
         {/* ======================== TAB 2: 勤務表画像からシフト取り込み ======================== */}
         {activeTab === "upload" && (
-          <div className="grid gap-6 lg:grid-cols-12">
-            {/* 左カラム: 勤務表（日別）＆担当表（週別）の2スロットアップロード */}
-            <div className="space-y-5 lg:col-span-5">
-              {/* 共通：抽出したい人物名ヒント */}
-              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                <label className="block text-xs font-bold text-slate-700">
-                  抽出したい人の名前（任意・空欄でも全員自動検出）
-                </label>
-                <input
-                  type="text"
-                  value={targetPersonHint}
-                  onChange={(e) => setTargetPersonHint(e.target.value)}
-                  placeholder="例: 阿部 / 阿部 千恵"
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
-                />
-                {db && db.members.length > 0 && (
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {db.members.map((m) => {
-                      const target = m.defaultTargetName || m.name;
-                      const isActive = targetPersonHint.trim() === target.trim();
-                      return (
-                        <button
-                          key={m.id}
-                          type="button"
-                          onClick={() => setTargetPersonHint(target)}
-                          className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition ${isActive
-                            ? "border-blue-500 bg-blue-50 text-blue-700"
-                            : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
-                            }`}
-                        >
-                          {m.name}（{target}）
-                        </button>
-                      );
-                    })}
-                    {targetPersonHint && (
+          <div className="space-y-6">
+            {/* 共通：抽出したい人物名ヒント */}
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+              <label className="block text-xs font-bold text-slate-700">
+                抽出したい人の名前（任意・空欄でも全員自動検出）
+              </label>
+              <input
+                type="text"
+                value={targetPersonHint}
+                onChange={(e) => setTargetPersonHint(e.target.value)}
+                placeholder="例: 阿部 / 阿部 千恵"
+                className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+              />
+              {db && db.members.length > 0 && (
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {db.members.map((m) => {
+                    const target = m.defaultTargetName || m.name;
+                    const isActive = targetPersonHint.trim() === target.trim();
+                    return (
                       <button
+                        key={m.id}
                         type="button"
-                        onClick={() => setTargetPersonHint("")}
-                        className="rounded-full border border-slate-200 px-2.5 py-0.5 text-[11px] text-slate-500 hover:bg-slate-100"
+                        onClick={() => setTargetPersonHint(target)}
+                        className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition ${isActive
+                          ? "border-blue-500 bg-blue-50 text-blue-700"
+                          : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
+                          }`}
                       >
-                        全員抽出
+                        {m.name}（{target}）
                       </button>
-                    )}
-                  </div>
-                )}
-              </div>
+                    );
+                  })}
+                  {targetPersonHint && (
+                    <button
+                      type="button"
+                      onClick={() => setTargetPersonHint("")}
+                      className="rounded-full border border-slate-200 px-2.5 py-0.5 text-[11px] text-slate-500 hover:bg-slate-100"
+                    >
+                      全員抽出
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
 
-              {/* カードA: 勤務表（日別シフト） */}
-              <div className="rounded-2xl border border-blue-200 bg-white p-5 shadow-sm">
+            {/* 行1: 1A（勤務表）＋ 右隣にマトリクス切り出し画面 */}
+            <div className="grid items-start gap-4 md:grid-cols-12">
+              <div
+                className={`rounded-2xl border border-blue-200 bg-white p-5 shadow-sm ${
+                  dailyImage ? "md:col-span-4" : "md:col-span-12"
+                }`}
+              >
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900">
                     <CalendarDays className="h-5 w-5 text-blue-600" />
@@ -1721,22 +1897,16 @@ export default function HomePage() {
                         className="max-h-48 w-full object-contain"
                       />
                       <button
-                        onClick={() => setDailyImage(null)}
+                        onClick={() => {
+                          setDailyImage(null);
+                          setStitchedDailyImage(null);
+                        }}
                         className="absolute right-2 top-2 rounded-full bg-slate-900/70 p-1 text-white hover:bg-slate-900"
                         title="画像をクリア"
                       >
                         <X className="h-3.5 w-3.5" />
                       </button>
                     </div>
-
-                    <MatrixCropEditor
-                      imageDataUrl={dailyImage}
-                      targetPersonKey={targetPersonHint}
-                      customApiKey={geminiApiKey}
-                      enabled={matrixCropEnabled}
-                      onToggleEnabled={setMatrixCropEnabled}
-                      onStitchedChange={setStitchedDailyImage}
-                    />
 
                     <button
                       onClick={() => handleAnalyzeWithGemini("daily")}
@@ -1767,8 +1937,27 @@ export default function HomePage() {
                 )}
               </div>
 
-              {/* カードB: 担当表（週ごとの業務担当） */}
-              <div className="rounded-2xl border border-emerald-200 bg-white p-5 shadow-sm">
+              {dailyImage && (
+                <div className="md:col-span-8">
+                  <MatrixCropEditor
+                    imageDataUrl={dailyImage}
+                    targetPersonKey={targetPersonHint}
+                    customApiKey={geminiApiKey}
+                    enabled={matrixCropEnabled}
+                    onToggleEnabled={setMatrixCropEnabled}
+                    onStitchedChange={setStitchedDailyImage}
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* 行2: 1B（担当表）＋ 右隣にマトリクス切り出し画面 */}
+            <div className="grid items-start gap-4 md:grid-cols-12">
+              <div
+                className={`rounded-2xl border border-emerald-200 bg-white p-5 shadow-sm ${
+                  weeklyImage ? "md:col-span-4" : "md:col-span-12"
+                }`}
+              >
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900">
                     <FileSpreadsheet className="h-5 w-5 text-emerald-600" />
@@ -1779,7 +1968,7 @@ export default function HomePage() {
                   </span>
                 </div>
                 <p className="mt-1 text-xs text-slate-500">
-                  週ごとの業務担当表をアップロードします。上の勤務表と同じ日にも消えずに両方表示できます。
+                  週ごとの業務担当表をアップロードします。解析した担当は出勤日のアカウント枠右側へ自動統合されます（休日は除外）。
                 </p>
 
                 <label className="mt-3 flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-emerald-300 bg-emerald-50/40 p-4 text-center transition hover:bg-emerald-50">
@@ -1804,7 +1993,10 @@ export default function HomePage() {
                         className="max-h-48 w-full object-contain"
                       />
                       <button
-                        onClick={() => setWeeklyImage(null)}
+                        onClick={() => {
+                          setWeeklyImage(null);
+                          setStitchedWeeklyImage(null);
+                        }}
                         className="absolute right-2 top-2 rounded-full bg-slate-900/70 p-1 text-white hover:bg-slate-900"
                         title="画像をクリア"
                       >
@@ -1820,12 +2012,20 @@ export default function HomePage() {
                       {analyzingKind === "weekly" ? (
                         <>
                           <RefreshCw className="h-4 w-4 animate-spin" />
-                          <span>担当表をAI解析中...</span>
+                          <span>
+                            {weeklyMatrixCropEnabled
+                              ? "担当表の結合画像をAI解析中..."
+                              : "担当表をAI解析中..."}
+                          </span>
                         </>
                       ) : (
                         <>
                           <Sparkles className="h-4 w-4" />
-                          <span>この担当表をGemini AIで解析する</span>
+                          <span>
+                            {weeklyMatrixCropEnabled
+                              ? "担当表の切り出し結合画像をGemini AIで解析する"
+                              : "この担当表をGemini AIで解析する"}
+                          </span>
                         </>
                       )}
                     </button>
@@ -1833,23 +2033,37 @@ export default function HomePage() {
                 )}
               </div>
 
-              {analyzeError && (
-                <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
-                  <p className="font-semibold">{analyzeError}</p>
-                  <div className="mt-2 flex flex-wrap gap-2">
-                    <button
-                      onClick={() => setShowApiKeyModal(true)}
-                      className="rounded-lg bg-amber-700 px-3 py-1.5 font-semibold text-white hover:bg-amber-800"
-                    >
-                      Gemini APIキーを設定する
-                    </button>
-                  </div>
+              {weeklyImage && (
+                <div className="md:col-span-8">
+                  <MatrixCropEditor
+                    imageDataUrl={weeklyImage}
+                    targetPersonKey={`${targetPersonHint || "default"}_weekly`}
+                    customApiKey={geminiApiKey}
+                    enabled={weeklyMatrixCropEnabled}
+                    splitPanels={false}
+                    onToggleEnabled={setWeeklyMatrixCropEnabled}
+                    onStitchedChange={setStitchedWeeklyImage}
+                  />
                 </div>
               )}
             </div>
 
-            {/* 右カラム: 任意の人の選択・シフトプレビュー編集・カレンダー反映 */}
-            <div className="lg:col-span-7">
+            {analyzeError && (
+              <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
+                <p className="font-semibold">{analyzeError}</p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <button
+                    onClick={() => setShowApiKeyModal(true)}
+                    className="rounded-lg bg-amber-700 px-3 py-1.5 font-semibold text-white hover:bg-amber-800"
+                  >
+                    Gemini APIキーを設定する
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* 下段: 任意の人の選択・シフトプレビュー編集・カレンダー反映 */}
+            <div>
               <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                 <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
                   <UserCheck className="h-5 w-5 text-blue-600" />
@@ -2031,8 +2245,7 @@ export default function HomePage() {
                               <th className="px-2 py-2">元表記</th>
                               <th className="px-2 py-2">表示ラベル</th>
                               <th className="px-2 py-2">種別</th>
-                              <th className="px-2 py-2">開始</th>
-                              <th className="px-2 py-2">終了</th>
+                              <th className="px-2 py-2">備考・担当（右側表示）</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-200">
@@ -2113,36 +2326,19 @@ export default function HomePage() {
                                     </select>
                                   </td>
                                   <td className="px-2 py-2">
-                                    {!s.isOff && (
-                                      <input
-                                        type="time"
-                                        value={s.startTime}
-                                        onChange={(e) =>
-                                          handleUpdateEditableShift(
-                                            idx,
-                                            "startTime",
-                                            e.target.value
-                                          )
-                                        }
-                                        className="rounded border border-slate-300 px-1.5 py-1 text-xs"
-                                      />
-                                    )}
-                                  </td>
-                                  <td className="px-2 py-2">
-                                    {!s.isOff && (
-                                      <input
-                                        type="time"
-                                        value={s.endTime}
-                                        onChange={(e) =>
-                                          handleUpdateEditableShift(
-                                            idx,
-                                            "endTime",
-                                            e.target.value
-                                          )
-                                        }
-                                        className="rounded border border-slate-300 px-1.5 py-1 text-xs"
-                                      />
-                                    )}
+                                    <input
+                                      type="text"
+                                      value={s.note || ""}
+                                      onChange={(e) =>
+                                        handleUpdateEditableShift(
+                                          idx,
+                                          "note",
+                                          e.target.value
+                                        )
+                                      }
+                                      placeholder="例: 下伊那 / 保守"
+                                      className="w-32 rounded border border-slate-300 px-2 py-1 text-xs"
+                                    />
                                   </td>
                                 </tr>
                               );
@@ -2195,8 +2391,8 @@ export default function HomePage() {
                       id: `sym-${Date.now()}`,
                       symbol: "新",
                       label: "新規シフト",
-                      startTime: "09:00",
-                      endTime: "18:00",
+                      startTime: "",
+                      endTime: "",
                       isOff: false,
                       badgeColor: "#2563eb",
                     },
@@ -2217,8 +2413,6 @@ export default function HomePage() {
                     <th className="px-3 py-2.5">勤務表の記号</th>
                     <th className="px-3 py-2.5">カレンダー表示名</th>
                     <th className="px-3 py-2.5">出勤 / 休日</th>
-                    <th className="px-3 py-2.5">開始時刻</th>
-                    <th className="px-3 py-2.5">終了時刻</th>
                     <th className="px-3 py-2.5 text-right">操作</th>
                   </tr>
                 </thead>
@@ -2265,34 +2459,6 @@ export default function HomePage() {
                           <option value="work">出勤</option>
                           <option value="off">休日・休暇</option>
                         </select>
-                      </td>
-                      <td className="px-3 py-2.5">
-                        {!sym.isOff && (
-                          <input
-                            type="time"
-                            value={sym.startTime}
-                            onChange={(e) => {
-                              const copy = [...db.symbolMasters];
-                              copy[idx] = { ...sym, startTime: e.target.value };
-                              setSymbolMastersState(copy);
-                            }}
-                            className="rounded border border-slate-300 px-2 py-1"
-                          />
-                        )}
-                      </td>
-                      <td className="px-3 py-2.5">
-                        {!sym.isOff && (
-                          <input
-                            type="time"
-                            value={sym.endTime}
-                            onChange={(e) => {
-                              const copy = [...db.symbolMasters];
-                              copy[idx] = { ...sym, endTime: e.target.value };
-                              setSymbolMastersState(copy);
-                            }}
-                            className="rounded border border-slate-300 px-2 py-1"
-                          />
-                        )}
                       </td>
                       <td className="px-3 py-2.5 text-right">
                         <button
@@ -2721,19 +2887,31 @@ export default function HomePage() {
                             </span>
                           </div>
                           <div className="mt-1 text-[11px] text-slate-500">
-                            {shift.isOff
-                              ? "休日・お休み"
-                              : `時間: ${shift.startTime} 〜 ${shift.endTime}`}{" "}
-                            （{shift.sourceWorkplace || "手動"}）
+                            {shift.isOff ? "休日・お休み" : "出勤"}（
+                            {shift.sourceWorkplace || "手動"}）
                           </div>
+                          {shift.note && (
+                            <div className="mt-1 text-[11px] font-medium text-amber-800">
+                              備考: {shift.note}
+                            </div>
+                          )}
                         </div>
-                        <button
-                          onClick={() => handleDeleteShift(shift.id)}
-                          className="rounded p-1.5 text-rose-600 hover:bg-rose-50"
-                          title="削除"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
+                        <div className="flex items-center gap-1">
+                          <button
+                            onClick={() => openShiftEditModal(selectedDateModal, shift)}
+                            className="rounded p-1.5 text-blue-600 hover:bg-blue-50"
+                            title="この内容を編集フォームに読み込む"
+                          >
+                            <Pencil className="h-4 w-4" />
+                          </button>
+                          <button
+                            onClick={() => handleDeleteShift(shift.id)}
+                            className="rounded p-1.5 text-rose-600 hover:bg-rose-50"
+                            title="削除"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
                       </div>
                     );
                   })
@@ -2773,27 +2951,15 @@ export default function HomePage() {
                     className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1.5"
                   />
                 </div>
-                <div>
+                <div className="col-span-2">
                   <label className="block text-[11px] text-slate-600">
-                    開始時刻
+                    備考・担当（枠内右側に表示・任意）
                   </label>
                   <input
-                    type="time"
-                    disabled={manualIsOff}
-                    value={manualStartTime}
-                    onChange={(e) => setManualStartTime(e.target.value)}
-                    className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1.5"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] text-slate-600">
-                    終了時刻
-                  </label>
-                  <input
-                    type="time"
-                    disabled={manualIsOff}
-                    value={manualEndTime}
-                    onChange={(e) => setManualEndTime(e.target.value)}
+                    type="text"
+                    value={manualNote}
+                    onChange={(e) => setManualNote(e.target.value)}
+                    placeholder="例: 下伊那 / 保守 / PC会議"
                     className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1.5"
                   />
                 </div>
@@ -3212,8 +3378,7 @@ export default function HomePage() {
                         <th className="px-3 py-2">日付</th>
                         <th className="px-2 py-2">シフト名</th>
                         <th className="px-2 py-2">区分</th>
-                        <th className="px-2 py-2">開始</th>
-                        <th className="px-2 py-2">終了</th>
+                        <th className="px-2 py-2">備考・担当</th>
                         <th className="px-2 py-2">出典</th>
                         <th className="px-2 py-2 text-right">削除</th>
                       </tr>
@@ -3254,8 +3419,8 @@ export default function HomePage() {
                                 next[idx] = {
                                   ...next[idx],
                                   isOff,
-                                  startTime: isOff ? "" : next[idx].startTime || "08:30",
-                                  endTime: isOff ? "" : next[idx].endTime || "17:30",
+                                  startTime: "",
+                                  endTime: "",
                                 };
                                 setBulkEditRows(next);
                               }}
@@ -3266,38 +3431,20 @@ export default function HomePage() {
                             </select>
                           </td>
                           <td className="px-2 py-2">
-                            {!row.isOff && (
-                              <input
-                                type="time"
-                                value={row.startTime}
-                                onChange={(e) => {
-                                  const next = [...bulkEditRows];
-                                  next[idx] = {
-                                    ...next[idx],
-                                    startTime: e.target.value,
-                                  };
-                                  setBulkEditRows(next);
-                                }}
-                                className="rounded border border-slate-300 px-1.5 py-1 text-xs"
-                              />
-                            )}
-                          </td>
-                          <td className="px-2 py-2">
-                            {!row.isOff && (
-                              <input
-                                type="time"
-                                value={row.endTime}
-                                onChange={(e) => {
-                                  const next = [...bulkEditRows];
-                                  next[idx] = {
-                                    ...next[idx],
-                                    endTime: e.target.value,
-                                  };
-                                  setBulkEditRows(next);
-                                }}
-                                className="rounded border border-slate-300 px-1.5 py-1 text-xs"
-                              />
-                            )}
+                            <input
+                              type="text"
+                              value={row.note || ""}
+                              onChange={(e) => {
+                                const next = [...bulkEditRows];
+                                next[idx] = {
+                                  ...next[idx],
+                                  note: e.target.value,
+                                };
+                                setBulkEditRows(next);
+                              }}
+                              placeholder="備考・担当"
+                              className="w-28 rounded border border-slate-300 px-2 py-1 text-xs"
+                            />
                           </td>
                           <td className="px-2 py-2 text-[11px] text-slate-500">
                             {row.sourceWorkplace || "手動"}

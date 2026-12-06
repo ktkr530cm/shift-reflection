@@ -253,14 +253,51 @@ export async function POST(request: Request) {
 
     const kindInstruction =
       scheduleKind === "weekly"
-        ? `この画像は「週ごとの業務担当表」です。業務が割り当てられている週について、その週に含まれる各日付（YYYY-MM-DD）を role: "週:<業務名>" として出力してください（"-" や空欄の週は出力不要）。`
+        ? `この画像は「週ごとの業務担当表」です。各列の上段「週」の**下段に記載されている「期間（例: 12/1〜12/5, 12/7-12/11 等）」**を読み取り、その期間のさらに下（対象者の行）に記載されている**「担当名」**を、その期間に含まれる各日付（YYYY-MM-DD）それぞれに role: "<担当名>" として展開出力してください（"-" や空欄の週は出力不要。「第1週」などの週番号は担当名にしないこと）。`
         : `この画像は勤務予定表・シフト表です。画像のレイアウトを判別し、以下の該当ルールに従って文字が記載されているセル（差分）のみを漏れなく抽出してください。`;
 
     const croppedNotice = isMatrixCropped
-      ? `【重要：切り出し結合画像モード】この画像は、横長マトリクス型の勤務割表から「上段＝日付ヘッダー行」「下段＝対象スタッフ（${trimmedHint || "対象者"}）の行」のみを赤い区切り線を挟んで上下にピッタリ結合した画像です。必ず layout: "matrix" として、上段のすべての日付列（1日〜月末＋翌月1〜3日等）と下段のセルを1対1で左から順番に1日も飛ばさず matrix_rows へ出力してください。`
+      ? `【重要：2段拡大・切り出し結合画像モード】この画像は、横長マトリクス型の勤務割表から「日付ヘッダー行」と「対象スタッフ（${trimmedHint || "対象者"}）の行」を赤い線で結合し、さらに見やすくするため太い青線を挟んで【上段ブロック＝前半（氏名＋1日〜中旬）】と【下段ブロック＝後半（中旬〜月末・翌月）】の2段に分割した画像です。必ず layout: "matrix" とし、上段ブロックの左から右、続いて下段ブロックの左から右のすべての列について、真上の日付ヘッダー（day_label）と曜日（dow）を1対1で正確に読み取って matrix_rows へ出力してください（前半・後半の境目で1〜2日重複しても後続プログラムが自動統合します）。`
       : "";
 
-    const prompt = `
+    const prompt = isMatrixCropped
+      ? scheduleKind === "weekly"
+        ? `
+あなたは日本の「週ごとの業務担当表（切り出し結合画像）」から対象者1名の各日の担当名を超高精度に抽出する専用パーサーです。
+
+【画像構成】
+この画像は、横長マトリクス型の週担当表から「上段＝週と期間が書かれたヘッダー行」「下段＝対象スタッフ（${trimmedHint || "対象者"}）の担当名行」を赤い区切り線で上下に結合した画像です。
+- 上段ヘッダーには、**「週」の下段に「期間（例: 12/1〜12/5、12/7〜12/11、1〜5 等）」**が記載されています。
+- 赤線より下（対象者の行）には、その期間に対応する**「担当名（例: 保守、HBO、カテ、透析、OPE 等）」**が記載されています。
+
+【基準年月】${yearMonth || "2026-12"}
+
+【絶対厳守ルール】
+1. 必ず \`layout: "matrix"\` とし、\`matrix_rows\` に必ず1件（\`name: "${trimmedHint || "対象者"}"\`、左端に氏名が見えればその氏名）を出力してください。\`matrix_rows\` を空にしてはいけません。
+2. 各列について、上段の「週」の下段に書かれている**「期間（開始日〜終了日）」**と、その真下にある**「担当名」**を1対1で正確に照合してください。
+3. 担当名が記載されている各週について、**その期間に含まれるすべての日付**へ展開し、1日1要素として \`cells\` 配列に出力してください（例: 期間が \`12/7〜12/11\` で真下の担当名が \`保守\` なら、\`day_label: "12/7"\`, \`"12/8"\`, \`"12/9"\`, \`"12/10"\`, \`"12/11"\` の5日分すべてに \`raw_symbol: "保守"\`, \`note: "保守"\` を出力）。
+4. 担当名が空欄や「-」「休」の列は出力不要です。「第1週」などの週ラベルや期間テキスト自体を担当名にしないでください。
+5. \`assignments\` は空配列 \`[]\` にしてください。指定のJSONスキーマのみを返してください。
+`.trim()
+        : `
+あなたは日本の勤務表画像（2段拡大・切り出し済み）から対象者1名のシフトを超高精度に抽出する専用パーサーです。
+
+【画像構成】
+この画像は、横長マトリクス型の勤務割表から「日付ヘッダー行」と「対象スタッフ（${trimmedHint || "対象者"}）の行」だけを赤線で上下に結合し、さらに見やすくするため太い青線を挟んで以下の2段に分割した画像です：
+- **上段ブロック（前半）**: 氏名欄＋1日〜中旬（例: 1日〜18日）
+- **下段ブロック（後半）**: 中旬〜月末・翌月（例: 16日〜31日、1/1〜1/3）※下段ブロックの左端に氏名欄はありません。
+
+【基準年月】${yearMonth || "2026-12"}
+
+【絶対厳守ルール】
+1. 必ず \`layout: "matrix"\` とし、\`matrix_rows\` に必ず1件（\`name: "${trimmedHint || "対象者"}"\`、上段ブロックに氏名が見えればその氏名）を出力してください。\`matrix_rows\` を空にしてはいけません。
+2. 上段ブロックの左から右のすべての「日付列」、続けて太い青線の下にある**下段ブロックの左から右のすべての「日付列」（月末31日および翌月1/1〜1/3まで）**について、1列も飛ばさずに \`cells\` 配列へ順番に出力してください（青線で止めないこと！氏名列や空の右余白は除外。上段と下段で16〜18日などが重複していても両方そのまま出力して構いません）。
+3. 各セルについて、**そのセルの真上にある日付番号（\`day_label\`：例 "1", "2", ..., "31", "1/1", "1/2", "1/3"）** と **曜日（\`dow\`：月〜日）** と **セルの背景色（\`cell_bg\`：white/gray/colored）** を必ず1対1で正確に照合してください。
+4. **土日のグレー空白と月曜日のズレ防止**: 土(青)・日(赤)の2列が連続してグレー空白のとき、空白は2列だけです。そのすぐ右隣の白いセルは必ず月曜日（例: 7日 月 = H1）です。空白を3列と数え間違えないでください。
+5. グレー塗りつぶし・空白セルは \`raw_symbol: "休み"\` として出力してください。各セルの上段メイン記号（\`育短休\`, \`E\`, \`H早\`, \`H1\`, \`ON1\`, \`ON2\`, \`希*\` 等）を \`raw_symbol\` に、**セルの下段に書かれた小さな文字・備考（\`下伊那\`, \`PC会議\`, \`透析委\`, \`会議\` 等）を漏れなく \`note\` に必ず抽出**してください（下段に何も書かれていなければ \`""\`）。
+6. \`assignments\` は空配列 \`[]\` にしてください。指定のJSONスキーマのみを返してください。
+`.trim()
+      : `
 あなたは日本の勤務表画像からシフトを超高精度に抽出する専用パーサーです。
 
 ${croppedNotice}
@@ -380,7 +417,7 @@ ${targetRule}
                         "セル下段の小さな備考文字（例: 下伊那, 会議）。なければ空文字 ''",
                     },
                   },
-                  required: ["day_label", "dow", "cell_bg", "raw_symbol"],
+                  required: ["day_label", "dow", "cell_bg", "raw_symbol", "note"],
                 },
               },
             },
@@ -422,7 +459,9 @@ ${targetRule}
           },
         },
       },
-      required: ["layout", "year", "month"],
+      required: isMatrixCropped
+        ? ["layout", "year", "month", "matrix_rows"]
+        : ["layout", "year", "month"],
     };
 
     // 高速・高精度バランス：安定かつ高速な gemini-2.5-flash を優先
@@ -617,8 +656,15 @@ ${targetRule}
     };
 
     const fallbackYmParts = (yearMonth || "").split("-").map(Number);
-    const resolvedYear = parsed.year || fallbackYmParts[0] || new Date().getFullYear();
-    const resolvedMonth = parsed.month || fallbackYmParts[1] || new Date().getMonth() + 1;
+    // 切り出し画像にはタイトル（年・月）が写っていないため、画面で選択中の yearMonth を最優先して年ズレを防止
+    const resolvedYear =
+      isMatrixCropped && fallbackYmParts[0]
+        ? fallbackYmParts[0]
+        : parsed.year || fallbackYmParts[0] || new Date().getFullYear();
+    const resolvedMonth =
+      isMatrixCropped && fallbackYmParts[1]
+        ? fallbackYmParts[1]
+        : parsed.month || fallbackYmParts[1] || new Date().getMonth() + 1;
     const resolvedYearMonth = `${resolvedYear}-${String(resolvedMonth).padStart(2, "0")}`;
 
     const extractTimeRange = (roleText: string): [string, string] => {
@@ -666,60 +712,139 @@ ${targetRule}
         Date.UTC(resolvedYear, resolvedMonth, 0)
       ).getUTCDate();
 
-      const resolveCellDate = (dayLabel: string, idx: number): string | null => {
+      const resolveYearForMonth = (m: number): number => {
+        if (resolvedMonth === 12 && m === 1) return resolvedYear + 1;
+        if (resolvedMonth === 1 && m === 12) return resolvedYear - 1;
+        return resolvedYear;
+      };
+
+      const expandDateRange = (
+        startY: number,
+        startM: number,
+        startD: number,
+        endY: number,
+        endM: number,
+        endD: number
+      ): string[] => {
+        const startMs = Date.UTC(startY, startM - 1, startD);
+        const endMs = Date.UTC(endY, endM - 1, endD);
+        if (isNaN(startMs) || isNaN(endMs) || endMs < startMs) return [];
+        const diffDays = Math.round((endMs - startMs) / 86400000);
+        if (diffDays > 14) return [];
+        const dates: string[] = [];
+        for (let i = 0; i <= diffDays; i++) {
+          const dt = new Date(startMs + i * 86400000);
+          dates.push(
+            `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(
+              2,
+              "0"
+            )}-${String(dt.getUTCDate()).padStart(2, "0")}`
+          );
+        }
+        return dates;
+      };
+
+      const resolveCellDates = (dayLabel: string, idx: number): string[] => {
         const cleaned = dayLabel.trim();
         if (!cleaned) {
           const dt = new Date(Date.UTC(resolvedYear, resolvedMonth - 1, 1 + idx));
-          return `${dt.getUTCFullYear()}-${String(
-            dt.getUTCMonth() + 1
-          ).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+          return [
+            `${dt.getUTCFullYear()}-${String(
+              dt.getUTCMonth() + 1
+            ).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`,
+          ];
         }
 
         // 「計」「合計」「氏名」「備考」などの集計・非日付列は除外
         if (/^(氏名|名前|スタッフ|合計|計|日数|夜勤|日勤|公休|備考)/.test(cleaned)) {
-          return null;
+          return [];
         }
 
-        // 例: "1/1", "12/31"
+        // 期間レンジ1: "12/7〜12/11", "11/30-12/4", "12/7～11"
+        const rangeMdMatch = cleaned.match(
+          /(\d{1,2})\s*[/／]\s*(\d{1,2})\s*[-〜~～]\s*(?:(\d{1,2})\s*[/／]\s*)?(\d{1,2})/
+        );
+        if (rangeMdMatch) {
+          const sm = Number(rangeMdMatch[1]);
+          const sd = Number(rangeMdMatch[2]);
+          const em = rangeMdMatch[3] ? Number(rangeMdMatch[3]) : sm;
+          const ed = Number(rangeMdMatch[4]);
+          if (sm >= 1 && sm <= 12 && em >= 1 && em <= 12 && sd >= 1 && sd <= 31 && ed >= 1 && ed <= 31) {
+            const expanded = expandDateRange(
+              resolveYearForMonth(sm),
+              sm,
+              sd,
+              resolveYearForMonth(em),
+              em,
+              ed
+            );
+            if (expanded.length > 0) return expanded;
+          }
+        }
+
+        // 期間レンジ2: "7〜11", "1-5"
+        const rangeDMatch = cleaned.match(/^(\d{1,2})\s*[-〜~～]\s*(\d{1,2})$/);
+        if (rangeDMatch) {
+          const sd = Number(rangeDMatch[1]);
+          const ed = Number(rangeDMatch[2]);
+          if (sd >= 1 && sd <= 31 && ed >= 1 && ed <= 31) {
+            const em = ed < sd ? (resolvedMonth === 12 ? 1 : resolvedMonth + 1) : resolvedMonth;
+            const expanded = expandDateRange(
+              resolvedYear,
+              resolvedMonth,
+              sd,
+              resolveYearForMonth(em),
+              em,
+              ed
+            );
+            if (expanded.length > 0) return expanded;
+          }
+        }
+
+        // 単日1: "1/1", "12/31"
         const mdMatch = cleaned.match(/^(\d{1,2})\s*[/／]\s*(\d{1,2})/);
         if (mdMatch) {
           const m = Number(mdMatch[1]);
           const d = Number(mdMatch[2]);
           if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
-            let y = resolvedYear;
-            if (resolvedMonth === 12 && m === 1) y = resolvedYear + 1;
-            else if (resolvedMonth === 1 && m === 12) y = resolvedYear - 1;
-            return `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+            const y = resolveYearForMonth(m);
+            return [`${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`];
           }
         }
 
-        // 例: "1", "01", "1日", "1(火)"
+        // 単日2: "1", "01", "1日", "1(火)"
         const dMatch = cleaned.match(/^(\d{1,2})(?:\s*日)?(?:\s*[（(][月火水木金土日][）)])?$/);
         if (dMatch) {
           const d = Number(dMatch[1]);
           if (d >= 1 && d <= 31) {
-            // 月末より後ろのインデックスで1〜7が出たら翌月扱い
             if (idx >= daysInResolvedMonth - 2 && d <= 7) {
               const nextDt = new Date(Date.UTC(resolvedYear, resolvedMonth, d));
-              return `${nextDt.getUTCFullYear()}-${String(
-                nextDt.getUTCMonth() + 1
-              ).padStart(2, "0")}-${String(nextDt.getUTCDate()).padStart(2, "0")}`;
+              return [
+                `${nextDt.getUTCFullYear()}-${String(
+                  nextDt.getUTCMonth() + 1
+                ).padStart(2, "0")}-${String(nextDt.getUTCDate()).padStart(2, "0")}`,
+              ];
             }
-            // 月初の先頭付近で25〜31が出たら前月扱い
             if (idx <= 4 && d >= 25) {
               const prevDt = new Date(Date.UTC(resolvedYear, resolvedMonth - 2, d));
-              return `${prevDt.getUTCFullYear()}-${String(
-                prevDt.getUTCMonth() + 1
-              ).padStart(2, "0")}-${String(prevDt.getUTCDate()).padStart(2, "0")}`;
+              return [
+                `${prevDt.getUTCFullYear()}-${String(
+                  prevDt.getUTCMonth() + 1
+                ).padStart(2, "0")}-${String(prevDt.getUTCDate()).padStart(2, "0")}`,
+              ];
             }
-            return `${resolvedYear}-${String(resolvedMonth).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+            return [
+              `${resolvedYear}-${String(resolvedMonth).padStart(2, "0")}-${String(d).padStart(2, "0")}`,
+            ];
           }
         }
 
         const dt = new Date(Date.UTC(resolvedYear, resolvedMonth - 1, 1 + idx));
-        return `${dt.getUTCFullYear()}-${String(
-          dt.getUTCMonth() + 1
-        ).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+        return [
+          `${dt.getUTCFullYear()}-${String(
+            dt.getUTCMonth() + 1
+          ).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`,
+        ];
       };
 
       for (const row of parsed.matrix_rows) {
@@ -729,6 +854,9 @@ ${targetRule}
             .replace(/\s*[（(][^）)]*[）)]\s*/g, "")
             .trim() || fallbackPersonName;
         const list = byPerson.get(cleanName) || [];
+        const byDate = new Map<string, ShiftItem>(list.map((s) => [s.date, s]));
+        let maxDaySeen = 0;
+
         row.cells.forEach((rawCell, idx) => {
           const dayLabel =
             typeof rawCell === "string" ? "" : (rawCell?.day_label || "").trim();
@@ -739,42 +867,80 @@ ${targetRule}
           const cellNote =
             typeof rawCell === "string" ? "" : (rawCell?.note || "").trim();
 
-          const dateStr = resolveCellDate(dayLabel, idx);
-          if (!dateStr) return;
+          const dateStrList = resolveCellDates(dayLabel, idx);
+          if (dateStrList.length === 0) return;
 
-          // 空白・グレー塗りつぶし・ハイフンは飛ばさずに「休み」として全日程1対1対応を維持
-          if (!rawSymbol || rawSymbol === "-" || rawSymbol === "－") {
-            list.push({
-              date: dateStr,
-              dayOfWeek: getDayOfWeekJa(dateStr),
-              rawText: "休み",
-              normalizedLabel: "休み",
-              startTime: "",
-              endTime: "",
-              isOff: true,
-              ...(cellNote ? { note: cellNote } : {}),
-            });
-            return;
+          for (let dateStr of dateStrList) {
+            // maxDaySeen を使って2段分割時の翌月1〜7日判定も安定化
+            const dayNum = Number(dateStr.slice(8, 10));
+            const monthNum = Number(dateStr.slice(5, 7));
+            if (monthNum === resolvedMonth && dayNum >= 25) {
+              maxDaySeen = Math.max(maxDaySeen, dayNum);
+            } else if (
+              monthNum === resolvedMonth &&
+              maxDaySeen >= 28 &&
+              dayNum <= 7 &&
+              !/[/／]/.test(dayLabel)
+            ) {
+              const nextDt = new Date(Date.UTC(resolvedYear, resolvedMonth, dayNum));
+              dateStr = `${nextDt.getUTCFullYear()}-${String(
+                nextDt.getUTCMonth() + 1
+              ).padStart(2, "0")}-${String(nextDt.getUTCDate()).padStart(2, "0")}`;
+            }
+
+            let item: ShiftItem;
+            // 空白・グレー塗りつぶし・ハイフンは飛ばさずに「休み」として全日程1対1対応を維持
+            if (!rawSymbol || rawSymbol === "-" || rawSymbol === "－") {
+              item = {
+                date: dateStr,
+                dayOfWeek: getDayOfWeekJa(dateStr),
+                rawText: "休み",
+                normalizedLabel: "休み",
+                startTime: "",
+                endTime: "",
+                isOff: true,
+                ...(cellNote ? { note: cellNote } : {}),
+              };
+            } else {
+              const [parsedStart, parsedEnd] = extractTimeRange(rawSymbol);
+              const applied = applySymbolMaster(
+                rawSymbol,
+                rawSymbol,
+                parsedStart,
+                parsedEnd,
+                isOffKeyword(rawSymbol),
+                symbolMasters
+              );
+              item = {
+                date: dateStr,
+                dayOfWeek: getDayOfWeekJa(dateStr),
+                rawText: rawSymbol,
+                ...applied,
+                ...(cellNote ? { note: cellNote } : {}),
+              };
+            }
+
+            // 前半・後半パネルの重複日は、勤務記号・備考が入っている側を優先して統合
+            const existing = byDate.get(dateStr);
+            if (!existing) {
+              byDate.set(dateStr, item);
+            } else if (existing.isOff && !item.isOff) {
+              byDate.set(dateStr, {
+                ...item,
+                note: item.note || existing.note,
+              });
+            } else if (!existing.note && item.note) {
+              byDate.set(dateStr, {
+                ...existing,
+                note: item.note,
+              });
+            }
           }
-
-          const [parsedStart, parsedEnd] = extractTimeRange(rawSymbol);
-          const applied = applySymbolMaster(
-            rawSymbol,
-            rawSymbol,
-            parsedStart,
-            parsedEnd,
-            isOffKeyword(rawSymbol),
-            symbolMasters
-          );
-          list.push({
-            date: dateStr,
-            dayOfWeek: getDayOfWeekJa(dateStr),
-            rawText: rawSymbol,
-            ...applied,
-            ...(cellNote ? { note: cellNote } : {}),
-          });
         });
-        byPerson.set(cleanName, list);
+        byPerson.set(
+          cleanName,
+          Array.from(byDate.values()).sort((a, b) => a.date.localeCompare(b.date))
+        );
       }
     }
 
