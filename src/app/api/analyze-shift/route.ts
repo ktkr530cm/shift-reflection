@@ -353,6 +353,11 @@ ${targetRule}
                 items: {
                   type: Type.OBJECT,
                   properties: {
+                    day_label: {
+                      type: Type.STRING,
+                      description:
+                        "このセルの真上にある日付ヘッダーの表記（例: '1', '2', '31', '1/1', '1/2'）。氏名列や右端の集計列は出力しないこと",
+                    },
                     raw_symbol: {
                       type: Type.STRING,
                       description:
@@ -364,7 +369,7 @@ ${targetRule}
                         "セル下段の小さな備考文字（例: 下伊那, 会議）。なければ空文字 ''",
                     },
                   },
-                  required: ["raw_symbol"],
+                  required: ["day_label", "raw_symbol"],
                 },
               },
             },
@@ -435,9 +440,7 @@ ${targetRule}
             responseSchema,
           };
           if (useMediaResolutionHigh) {
-            config.mediaResolution = isMatrixCropped
-              ? MediaResolution.MEDIA_RESOLUTION_MEDIUM
-              : MediaResolution.MEDIA_RESOLUTION_HIGH;
+            config.mediaResolution = MediaResolution.MEDIA_RESOLUTION_HIGH;
           }
           if (!modelName.includes("pro")) {
             if (useThinkingLevelMedium && modelName.includes("3.")) {
@@ -447,9 +450,9 @@ ${targetRule}
                   : ThinkingLevel.MEDIUM,
               };
             } else if (useThinkingBudget) {
-              // 2行切り出し済み画像は思考トークン0で最速化、全体画像は512に抑制して高速化
+              // 高速化しつつ列ズレ防止のため 512 トークンを確保
               config.thinkingConfig = {
-                thinkingBudget: isMatrixCropped ? 0 : 512,
+                thinkingBudget: 512,
               };
             }
           }
@@ -591,7 +594,7 @@ ${targetRule}
       next_month_end_day?: number;
       matrix_rows?: {
         name?: string;
-        cells: ({ raw_symbol?: string; note?: string } | string)[];
+        cells: ({ day_label?: string; raw_symbol?: string; note?: string } | string)[];
       }[];
       assignments?: {
         name?: string;
@@ -646,8 +649,68 @@ ${targetRule}
     // スタッフ名ごとにグルーピングして複数スタッフの切り替えに対応
     const byPerson = new Map<string, ShiftItem[]>();
 
-    // パターンA（マトリクス型）: 1日(index 0)から順番の全日程配列をコード側で正確な日付へマッピング（1日ズレを構造的に防止）
+    // パターンA（マトリクス型）: 各セルの day_label（真上の日付ヘッダー）を優先解析して1日ズレを構造的に防止
     if (parsed.matrix_rows && parsed.matrix_rows.length > 0) {
+      const daysInResolvedMonth = new Date(
+        Date.UTC(resolvedYear, resolvedMonth, 0)
+      ).getUTCDate();
+
+      const resolveCellDate = (dayLabel: string, idx: number): string | null => {
+        const cleaned = dayLabel.trim();
+        if (!cleaned) {
+          const dt = new Date(Date.UTC(resolvedYear, resolvedMonth - 1, 1 + idx));
+          return `${dt.getUTCFullYear()}-${String(
+            dt.getUTCMonth() + 1
+          ).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+        }
+
+        // 「計」「合計」「氏名」「備考」などの集計・非日付列は除外
+        if (/^(氏名|名前|スタッフ|合計|計|日数|夜勤|日勤|公休|備考)/.test(cleaned)) {
+          return null;
+        }
+
+        // 例: "1/1", "12/31"
+        const mdMatch = cleaned.match(/^(\d{1,2})\s*[/／]\s*(\d{1,2})/);
+        if (mdMatch) {
+          const m = Number(mdMatch[1]);
+          const d = Number(mdMatch[2]);
+          if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+            let y = resolvedYear;
+            if (resolvedMonth === 12 && m === 1) y = resolvedYear + 1;
+            else if (resolvedMonth === 1 && m === 12) y = resolvedYear - 1;
+            return `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+          }
+        }
+
+        // 例: "1", "01", "1日", "1(火)"
+        const dMatch = cleaned.match(/^(\d{1,2})(?:\s*日)?(?:\s*[（(][月火水木金土日][）)])?$/);
+        if (dMatch) {
+          const d = Number(dMatch[1]);
+          if (d >= 1 && d <= 31) {
+            // 月末より後ろのインデックスで1〜7が出たら翌月扱い
+            if (idx >= daysInResolvedMonth - 2 && d <= 7) {
+              const nextDt = new Date(Date.UTC(resolvedYear, resolvedMonth, d));
+              return `${nextDt.getUTCFullYear()}-${String(
+                nextDt.getUTCMonth() + 1
+              ).padStart(2, "0")}-${String(nextDt.getUTCDate()).padStart(2, "0")}`;
+            }
+            // 月初の先頭付近で25〜31が出たら前月扱い
+            if (idx <= 4 && d >= 25) {
+              const prevDt = new Date(Date.UTC(resolvedYear, resolvedMonth - 2, d));
+              return `${prevDt.getUTCFullYear()}-${String(
+                prevDt.getUTCMonth() + 1
+              ).padStart(2, "0")}-${String(prevDt.getUTCDate()).padStart(2, "0")}`;
+            }
+            return `${resolvedYear}-${String(resolvedMonth).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+          }
+        }
+
+        const dt = new Date(Date.UTC(resolvedYear, resolvedMonth - 1, 1 + idx));
+        return `${dt.getUTCFullYear()}-${String(
+          dt.getUTCMonth() + 1
+        ).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+      };
+
       for (const row of parsed.matrix_rows) {
         if (!row || !Array.isArray(row.cells)) continue;
         const cleanName =
@@ -656,6 +719,8 @@ ${targetRule}
             .trim() || fallbackPersonName;
         const list = byPerson.get(cleanName) || [];
         row.cells.forEach((rawCell, idx) => {
+          const dayLabel =
+            typeof rawCell === "string" ? "" : (rawCell?.day_label || "").trim();
           const rawSymbol =
             typeof rawCell === "string"
               ? rawCell.trim()
@@ -663,10 +728,8 @@ ${targetRule}
           const cellNote =
             typeof rawCell === "string" ? "" : (rawCell?.note || "").trim();
 
-          const dt = new Date(Date.UTC(resolvedYear, resolvedMonth - 1, 1 + idx));
-          const dateStr = `${dt.getUTCFullYear()}-${String(
-            dt.getUTCMonth() + 1
-          ).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+          const dateStr = resolveCellDate(dayLabel, idx);
+          if (!dateStr) return;
 
           // 空白・グレー塗りつぶし・ハイフンは飛ばさずに「休み」として全日程1対1対応を維持
           if (!rawSymbol || rawSymbol === "-" || rawSymbol === "－") {
