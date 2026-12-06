@@ -61,7 +61,11 @@ import {
   ShiftEntry,
   ShiftSymbolMaster,
 } from "@/types/shift";
-import { applyBlankDayRule, resolveMemberBlankFlags } from "@/lib/holidays";
+import {
+  applyBlankDayRule,
+  getJapaneseHolidayName,
+  resolveMemberBlankFlags,
+} from "@/lib/holidays";
 import MatrixCropEditor from "@/components/MatrixCropEditor";
 
 type TabType = "calendar" | "upload" | "symbols" | "family";
@@ -1579,6 +1583,7 @@ export default function HomePage() {
                     }
 
                     const dayOfWeek = idx % 7;
+                    const holidayName = getJapaneseHolidayName(cell.dateStr);
                     const dayShifts = db.shifts.filter(
                       (s) =>
                         s.date === cell.dateStr &&
@@ -1590,20 +1595,32 @@ export default function HomePage() {
                       <div
                         key={cell.dateStr}
                         onClick={() => setSelectedDateModal(cell.dateStr)}
-                        className="group relative min-h-0 overflow-hidden cursor-pointer p-0.5 transition hover:bg-blue-50/40 sm:min-h-[115px] sm:p-1.5"
+                        className={`group relative min-h-0 overflow-hidden cursor-pointer p-0.5 transition hover:bg-blue-50/40 sm:min-h-[115px] sm:p-1.5 ${
+                          holidayName ? "bg-rose-50/30" : ""
+                        }`}
                       >
-                        <div className="mb-0.5 flex items-center justify-between sm:mb-1">
-                          <span
-                            className={`inline-flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold sm:h-6 sm:w-6 sm:text-xs ${dayOfWeek === 0
-                              ? "text-rose-600"
-                              : dayOfWeek === 6
-                                ? "text-blue-600"
-                                : "text-slate-700"
-                              }`}
-                          >
-                            {cell.dayNumber}
-                          </span>
-                          <span className="hidden rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500 group-hover:inline">
+                        <div className="mb-0.5 flex items-center justify-between gap-0.5 sm:mb-1">
+                          <div className="flex min-w-0 items-center gap-0.5 sm:gap-1">
+                            <span
+                              className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold sm:h-6 sm:w-6 sm:text-xs ${dayOfWeek === 0 || holidayName
+                                ? "text-rose-600"
+                                : dayOfWeek === 6
+                                  ? "text-blue-600"
+                                  : "text-slate-700"
+                                }`}
+                            >
+                              {cell.dayNumber}
+                            </span>
+                            {holidayName && (
+                              <span
+                                className="truncate text-[8px] font-semibold text-rose-600 sm:text-[10px]"
+                                title={holidayName}
+                              >
+                                {holidayName}
+                              </span>
+                            )}
+                          </div>
+                          <span className="hidden shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500 group-hover:inline">
                             +編集
                           </span>
                         </div>
@@ -1682,6 +1699,7 @@ export default function HomePage() {
                     const [y, m, d] = dateStr.split("-").map(Number);
                     const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
                     const dowNames = ["日", "月", "火", "水", "木", "金", "土"];
+                    const holidayName = getJapaneseHolidayName(dateStr);
                     const dayShifts = db.shifts.filter(
                       (s) =>
                         s.date === dateStr &&
@@ -1693,11 +1711,13 @@ export default function HomePage() {
                       <div
                         key={dateStr}
                         onClick={() => setSelectedDateModal(dateStr)}
-                        className="flex cursor-pointer items-start gap-3 p-3 transition hover:bg-blue-50/40"
+                        className={`flex cursor-pointer items-start gap-3 p-3 transition hover:bg-blue-50/40 ${
+                          holidayName ? "bg-rose-50/30" : ""
+                        }`}
                       >
                         <div className="flex w-12 shrink-0 flex-col items-center rounded-xl bg-slate-50 py-1.5">
                           <span
-                            className={`text-sm font-bold ${dow === 0
+                            className={`text-sm font-bold ${dow === 0 || holidayName
                               ? "text-rose-600"
                               : dow === 6
                                 ? "text-blue-600"
@@ -1707,7 +1727,7 @@ export default function HomePage() {
                             {d}日
                           </span>
                           <span
-                            className={`text-[10px] font-bold ${dow === 0
+                            className={`text-[10px] font-bold ${dow === 0 || holidayName
                               ? "text-rose-500"
                               : dow === 6
                                 ? "text-blue-500"
@@ -1716,6 +1736,11 @@ export default function HomePage() {
                           >
                             ({dowNames[dow]})
                           </span>
+                          {holidayName && (
+                            <span className="mt-0.5 max-w-full truncate px-0.5 text-[9px] font-semibold text-rose-600">
+                              {holidayName}
+                            </span>
+                          )}
                         </div>
 
                         <div className="flex-1 space-y-1.5">
@@ -2826,8 +2851,13 @@ export default function HomePage() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
           <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-xl">
             <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-              <h3 className="text-base font-bold text-slate-900">
-                {selectedDateModal} の家族シフト
+              <h3 className="flex items-center gap-2 text-base font-bold text-slate-900">
+                <span>{selectedDateModal} の家族シフト</span>
+                {getJapaneseHolidayName(selectedDateModal) && (
+                  <span className="rounded-full bg-rose-100 px-2 py-0.5 text-xs font-bold text-rose-700">
+                    {getJapaneseHolidayName(selectedDateModal)}
+                  </span>
+                )}
               </h3>
               <button
                 onClick={() => setSelectedDateModal(null)}
