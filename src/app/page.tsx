@@ -1615,12 +1615,11 @@ export default function HomePage() {
                             );
                             if (!member) return null;
 
-                            const isSecondLineNote =
-                              Boolean(shift.note) &&
-                              (shift.isOff ||
-                                /休み希望|年休|希望休|有給|代休|振休|育短休|半休|午前休|午後休|会議|カンファ|勉強会|出張|学会|研修/.test(
-                                  `${shift.label} ${shift.note || ""}`
-                                ));
+                            const displayBadge = shift.isOff
+                              ? "休"
+                              : shift.label === "日勤"
+                                ? ""
+                                : shift.label;
 
                             return (
                               <div
@@ -1636,37 +1635,29 @@ export default function HomePage() {
                                   borderColor: `${member.color}60`,
                                 }}
                               >
-                                <div className="flex items-center justify-between gap-0.5 sm:gap-1">
-                                  <div className="flex min-w-0 items-center gap-0.5 sm:gap-1">
-                                    <span
-                                      className="hidden shrink-0 truncate font-bold sm:inline"
-                                      style={{ color: member.color }}
-                                    >
-                                      {member.name.split("（")[0]}
-                                    </span>
-                                    <span
-                                      className="h-1.5 w-1.5 shrink-0 rounded-full sm:hidden"
-                                      style={{ backgroundColor: member.color }}
-                                    />
+                                <div className="flex min-w-0 items-center gap-0.5 sm:gap-1">
+                                  <span
+                                    className="hidden shrink-0 truncate font-bold sm:inline"
+                                    style={{ color: member.color }}
+                                  >
+                                    {member.name.split("（")[0]}
+                                  </span>
+                                  <span
+                                    className="h-1.5 w-1.5 shrink-0 rounded-full sm:hidden"
+                                    style={{ backgroundColor: member.color }}
+                                  />
+                                  {displayBadge && (
                                     <span
                                       className={`truncate rounded px-1 text-center font-semibold ${shift.isOff
                                         ? "bg-red-600 text-white"
                                         : "bg-slate-200 text-black"
                                         }`}
                                     >
-                                      {shift.label}
-                                    </span>
-                                  </div>
-                                  {shift.note && !isSecondLineNote && (
-                                    <span
-                                      className="max-w-[4.5rem] shrink-0 truncate text-right text-[9px] font-medium text-slate-700 sm:max-w-[6rem] sm:text-[10px]"
-                                      title={shift.note}
-                                    >
-                                      {shift.note}
+                                      {displayBadge}
                                     </span>
                                   )}
                                 </div>
-                                {shift.note && isSecondLineNote && (
+                                {shift.note && (
                                   <div
                                     className="mt-0.5 truncate text-[8px] leading-tight text-slate-600 sm:text-[9px]"
                                     title={shift.note}
@@ -1740,12 +1731,11 @@ export default function HomePage() {
                                 (mb) => mb.id === shift.memberId
                               );
                               if (!member) return null;
-                              const isSecondLineNote =
-                                Boolean(shift.note) &&
-                                (shift.isOff ||
-                                  /休み希望|年休|希望休|有給|代休|振休|育短休|半休|午前休|午後休|会議|カンファ|勉強会|出張|学会|研修/.test(
-                                    `${shift.label} ${shift.note || ""}`
-                                  ));
+                              const displayBadge = shift.isOff
+                                ? "休"
+                                : shift.label === "日勤"
+                                  ? ""
+                                  : shift.label;
                               return (
                                 <div
                                   key={shift.id}
@@ -1772,17 +1762,14 @@ export default function HomePage() {
                                       >
                                         {member.name}
                                       </span>
-                                      <span
-                                        className={`shrink-0 rounded px-2 py-0.5 text-xs font-bold ${shift.isOff
-                                          ? "bg-red-600 text-white"
-                                          : "bg-slate-200 text-black"
-                                          }`}
-                                      >
-                                        {shift.label}
-                                      </span>
-                                      {shift.note && !isSecondLineNote && (
-                                        <span className="truncate rounded bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-800 border border-amber-200">
-                                          {shift.note}
+                                      {displayBadge && (
+                                        <span
+                                          className={`shrink-0 rounded px-2 py-0.5 text-xs font-bold ${shift.isOff
+                                            ? "bg-red-600 text-white"
+                                            : "bg-slate-200 text-black"
+                                            }`}
+                                        >
+                                          {displayBadge}
                                         </span>
                                       )}
                                     </div>
@@ -1790,7 +1777,7 @@ export default function HomePage() {
                                       {shift.isOff ? "休日" : "出勤"}
                                     </div>
                                   </div>
-                                  {shift.note && isSecondLineNote && (
+                                  {shift.note && (
                                     <div className="pl-4 text-[10px] leading-tight text-slate-600">
                                       {shift.note}
                                     </div>
@@ -2866,10 +2853,16 @@ export default function HomePage() {
                     const member = db.members.find(
                       (m) => m.id === shift.memberId
                     );
+                    const isSelectedForEdit = manualMemberId === shift.memberId;
                     return (
                       <div
                         key={shift.id}
-                        className="flex items-center justify-between rounded-xl border border-slate-200 p-3"
+                        onClick={() => openShiftEditModal(selectedDateModal, shift)}
+                        className={`flex cursor-pointer items-center justify-between rounded-xl border p-3 transition ${
+                          isSelectedForEdit
+                            ? "border-blue-500 bg-blue-50/50"
+                            : "border-slate-200 hover:bg-slate-50"
+                        }`}
                       >
                         <div>
                           <div className="flex items-center gap-2">
@@ -2883,7 +2876,7 @@ export default function HomePage() {
                               {member?.name}
                             </span>
                             <span className="rounded bg-blue-50 px-2 py-0.5 text-xs font-bold text-blue-700">
-                              {shift.label}
+                              {shift.isOff ? "休" : shift.label}
                             </span>
                           </div>
                           <div className="mt-1 text-[11px] text-slate-500">
@@ -2896,22 +2889,22 @@ export default function HomePage() {
                             </div>
                           )}
                         </div>
-                        <div className="flex items-center gap-1">
-                          <button
-                            onClick={() => openShiftEditModal(selectedDateModal, shift)}
-                            className="rounded p-1.5 text-blue-600 hover:bg-blue-50"
-                            title="この内容を編集フォームに読み込む"
-                          >
-                            <Pencil className="h-4 w-4" />
-                          </button>
-                          <button
-                            onClick={() => handleDeleteShift(shift.id)}
-                            className="rounded p-1.5 text-rose-600 hover:bg-rose-50"
-                            title="削除"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
-                        </div>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (
+                              window.confirm(
+                                `${member?.name || "このアカウント"} の ${selectedDateModal} のシフトを削除しますか？`
+                              )
+                            ) {
+                              handleDeleteShift(shift.id);
+                            }
+                          }}
+                          className="rounded p-1.5 text-rose-600 hover:bg-rose-50"
+                          title="削除"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
                       </div>
                     );
                   })
@@ -2973,12 +2966,21 @@ export default function HomePage() {
                   />
                   <span>休日・公休として登録</span>
                 </label>
-                <button
-                  onClick={handleAddManualShift}
-                  className="rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-blue-700"
-                >
-                  保存する
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedDateModal(null)}
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100"
+                  >
+                    キャンセル
+                  </button>
+                  <button
+                    onClick={handleAddManualShift}
+                    className="rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-blue-700"
+                  >
+                    保存する
+                  </button>
+                </div>
               </div>
             </div>
           </div>
