@@ -1635,7 +1635,7 @@ export default function HomePage() {
                                   borderColor: `${member.color}60`,
                                 }}
                               >
-                                <div className="flex min-w-0 items-center gap-0.5 sm:gap-1">
+                                <div className="flex min-h-[14px] min-w-0 items-center gap-0.5 sm:min-h-[18px] sm:gap-1">
                                   <span
                                     className="hidden shrink-0 truncate font-bold sm:inline"
                                     style={{ color: member.color }}
@@ -1657,14 +1657,12 @@ export default function HomePage() {
                                     </span>
                                   )}
                                 </div>
-                                {shift.note && (
-                                  <div
-                                    className="mt-0.5 truncate text-[8px] leading-tight text-slate-600 sm:text-[9px]"
-                                    title={shift.note}
-                                  >
-                                    {shift.note}
-                                  </div>
-                                )}
+                                <div
+                                  className="mt-0.5 h-[11px] truncate text-[8px] leading-tight text-slate-600 sm:h-[13px] sm:text-[9px]"
+                                  title={shift.note || undefined}
+                                >
+                                  {shift.note || "\u00A0"}
+                                </div>
                               </div>
                             );
                           })}
