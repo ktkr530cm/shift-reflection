@@ -156,6 +156,9 @@ export async function POST(request: Request) {
               temperature: 0,
               responseMimeType: "application/json",
               responseSchema: detectSchema,
+              ...(modelName.includes("2.5")
+                ? { thinkingConfig: { thinkingBudget: 0 } }
+                : {}),
             },
           });
         } catch (err: any) {
@@ -406,12 +409,12 @@ ${targetRule}
       required: ["layout", "year", "month"],
     };
 
-    // 高精度・高速バランス：gemini-3.8-flash ＋ mediaResolution: HIGH ＋ thinkingLevel: MEDIUM ＋ temperature: 0
+    // 高速・高精度バランス：安定かつ高速な gemini-2.5-flash を優先
     const candidateModels = [
-      "gemini-3.8-flash",
       "gemini-2.5-flash",
-      "gemini-3.8-flash-lite",
       "gemini-2.5-flash-lite",
+      "gemini-3.8-flash",
+      "gemini-3.8-flash-lite",
     ];
 
     let response: any = null;
@@ -432,13 +435,22 @@ ${targetRule}
             responseSchema,
           };
           if (useMediaResolutionHigh) {
-            config.mediaResolution = MediaResolution.MEDIA_RESOLUTION_HIGH;
+            config.mediaResolution = isMatrixCropped
+              ? MediaResolution.MEDIA_RESOLUTION_MEDIUM
+              : MediaResolution.MEDIA_RESOLUTION_HIGH;
           }
           if (!modelName.includes("pro")) {
             if (useThinkingLevelMedium && modelName.includes("3.")) {
-              config.thinkingConfig = { thinkingLevel: ThinkingLevel.MEDIUM };
+              config.thinkingConfig = {
+                thinkingLevel: isMatrixCropped
+                  ? ThinkingLevel.LOW
+                  : ThinkingLevel.MEDIUM,
+              };
             } else if (useThinkingBudget) {
-              config.thinkingConfig = { thinkingBudget: 2048 };
+              // 2行切り出し済み画像は思考トークン0で最速化、全体画像は512に抑制して高速化
+              config.thinkingConfig = {
+                thinkingBudget: isMatrixCropped ? 0 : 512,
+              };
             }
           }
           const res = await ai.models.generateContent({
@@ -520,7 +532,7 @@ ${targetRule}
     };
 
     for (const modelName of candidateModels) {
-      const maxAttempts = modelName === "gemini-3.8-flash" ? 2 : 1;
+      const maxAttempts = modelName === "gemini-2.5-flash" ? 2 : 1;
       response = await tryGenerateWithModel(modelName, maxAttempts);
       if (response) break;
     }
