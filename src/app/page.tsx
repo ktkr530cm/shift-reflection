@@ -465,11 +465,11 @@ export default function HomePage() {
     );
   };
 
-  // 画像の前処理：細かいシフト表の文字・列境界を保ちつつ長辺1600px以下に縮小し、JPEG(品質0.82)のBase64へ変換
+  // 画像の前処理：細かいシフト表の文字・列境界を保ちつつ長辺2048px以下に縮小し、JPEG(品質0.9)のBase64へ変換
   const preprocessImageForApi = (
     file: File,
-    maxSide = 1600,
-    quality = 0.82
+    maxSide = 2048,
+    quality = 0.9
   ): Promise<{ dataUrl: string; mimeType: string }> => {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();

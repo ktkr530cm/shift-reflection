@@ -247,6 +247,15 @@ export async function POST(request: Request) {
       });
     }
 
+    const knownSymbolsList = symbolMasters
+      .map((s) => s.symbol)
+      .filter(Boolean)
+      .slice(0, 40)
+      .join(" / ");
+    const knownSymbolsRule = knownSymbolsList
+      ? `\n【登録済みシフト記号（読み取り時の優先候補）】${knownSymbolsList}`
+      : "";
+
     const targetRule = trimmedHint
       ? `【対象者】「${trimmedHint}」、および**赤枠＋黄色背景でハイライトされたセル**のみを抽出してください。赤枠・黄色背景がない他人の行・セルは出力不要です。`
       : `【対象者】画像内に**赤枠＋黄色背景でハイライトされたセル**がある場合は、その赤枠＋黄色背景の対象者セルのみを優先してピックアップしてください（赤枠・黄色背景の強調がない表の場合は全員分を抽出し、各セルのスタッフ名を name に入れてください）。`;
@@ -270,7 +279,7 @@ export async function POST(request: Request) {
 - 上段ヘッダーには、**「週」の下段に「期間（例: 12/1〜12/5、12/7〜12/11、1〜5 等）」**が記載されています。
 - 赤線より下（対象者の行）には、その期間に対応する**「担当名（例: 保守、HBO、カテ、透析、OPE 等）」**が記載されています。
 
-【基準年月】${yearMonth || "2026-12"}
+【基準年月】${yearMonth || "2026-12"}${knownSymbolsRule}
 
 【絶対厳守ルール】
 1. 必ず \`layout: "matrix"\` とし、\`matrix_rows\` に必ず1件（\`name: "${trimmedHint || "対象者"}"\`、左端に氏名が見えればその氏名）を出力してください。\`matrix_rows\` を空にしてはいけません。
@@ -287,7 +296,7 @@ export async function POST(request: Request) {
 - **上段ブロック（前半）**: 氏名欄＋1日〜中旬（例: 1日〜18日）
 - **下段ブロック（後半）**: 中旬〜月末・翌月（例: 16日〜31日、1/1〜1/3）※下段ブロックの左端に氏名欄はありません。
 
-【基準年月】${yearMonth || "2026-12"}
+【基準年月】${yearMonth || "2026-12"}${knownSymbolsRule}
 
 【絶対厳守ルール】
 1. 必ず \`layout: "matrix"\` とし、\`matrix_rows\` に必ず1件（\`name: "${trimmedHint || "対象者"}"\`、上段ブロックに氏名が見えればその氏名）を出力してください。\`matrix_rows\` を空にしてはいけません。
@@ -302,7 +311,7 @@ export async function POST(request: Request) {
 
 ${croppedNotice}
 ${targetRule}
-【基準年月（タイトルに年月がない場合のみ使用）】${yearMonth || "画像内の表記を優先"}
+【基準年月（タイトルに年月がない場合のみ使用）】${yearMonth || "画像内の表記を優先"}${knownSymbolsRule}
 
 【最重要：レイアウト自動判別と1日ズレ完全防止ルール】
 まず画像が **A) 縦横マトリクス型（layout: "matrix"）** か **B) カレンダー・役割ベース型／週担当表（layout: "calendar"）** かを判別してください。
@@ -401,6 +410,11 @@ ${targetRule}
                       description:
                         "このセルの真上にある曜日（例: '月', '火', '水', '木', '金', '土', '日'）",
                     },
+                    cell_bg: {
+                      type: Type.STRING,
+                      description:
+                        "セルの背景色（'white'=白, 'gray'=グレー塗りつぶし, 'colored'=黄/緑/橙/青など色付き）",
+                    },
                     raw_symbol: {
                       type: Type.STRING,
                       description:
@@ -412,7 +426,7 @@ ${targetRule}
                         "セル下段の小さな備考文字（例: 下伊那, 会議）。なければ空文字 ''",
                     },
                   },
-                  required: ["day_label", "dow", "raw_symbol", "note"],
+                  required: ["day_label", "dow", "cell_bg", "raw_symbol", "note"],
                 },
               },
             },
@@ -490,18 +504,12 @@ ${targetRule}
           if (!modelName.includes("pro")) {
             if (useThinkingLevelMedium && modelName.includes("3.")) {
               config.thinkingConfig = {
-                thinkingLevel: isMatrixCropped
-                  ? ThinkingLevel.LOW
-                  : ThinkingLevel.MEDIUM,
+                thinkingLevel: ThinkingLevel.MEDIUM,
               };
             } else if (useThinkingBudget) {
-              // 2段拡大切り出し画像は17列ずつで視認性が高いため思考トークンを抑えて高速化
+              // 高精度維持のため 1024 トークン（週担当表は 512）を確保
               config.thinkingConfig = {
-                thinkingBudget: isMatrixCropped
-                  ? scheduleKind === "weekly"
-                    ? 0
-                    : 256
-                  : 512,
+                thinkingBudget: scheduleKind === "weekly" ? 512 : 1024,
               };
             }
           }
