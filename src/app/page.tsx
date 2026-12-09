@@ -3446,109 +3446,109 @@ export default function HomePage() {
               </div>
             </div>
 
-            {/* テーブル本体 */}
-            <div className="flex-1 overflow-y-auto p-5">
+            {/* リスト本体（横スクロールなし・出典折り返しなし） */}
+            <div className="flex-1 overflow-y-auto p-3 sm:p-5">
               {bulkEditRows.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 py-12 text-center text-xs text-slate-500">
                   このアカウントの {currentYearMonth} のシフトは登録されていません。
                 </div>
               ) : (
-                <div className="overflow-x-auto rounded-xl border border-slate-200">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-100 text-slate-700">
-                      <tr>
-                        <th className="px-3 py-2">日付</th>
-                        <th className="px-2 py-2">シフト名</th>
-                        <th className="px-2 py-2">区分</th>
-                        <th className="px-2 py-2">備考・担当</th>
-                        <th className="px-2 py-2">出典</th>
-                        <th className="px-2 py-2 text-right">削除</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-200">
-                      {bulkEditRows.map((row, idx) => (
-                        <tr key={row.id} className="hover:bg-slate-50">
-                          <td className="px-3 py-2">
-                            <input
-                              type="date"
-                              value={row.date}
-                              onChange={(e) => {
-                                const next = [...bulkEditRows];
-                                next[idx] = { ...next[idx], date: e.target.value };
-                                setBulkEditRows(next);
-                              }}
-                              className="rounded border border-slate-300 px-2 py-1 text-xs"
-                            />
-                          </td>
-                          <td className="px-2 py-2">
-                            <input
-                              type="text"
-                              value={row.label}
-                              onChange={(e) => {
-                                const next = [...bulkEditRows];
-                                next[idx] = { ...next[idx], label: e.target.value };
-                                setBulkEditRows(next);
-                              }}
-                              className="w-28 rounded border border-slate-300 px-2 py-1 text-xs"
-                            />
-                          </td>
-                          <td className="px-2 py-2">
-                            <select
-                              value={row.isOff ? "off" : "work"}
-                              onChange={(e) => {
-                                const isOff = e.target.value === "off";
-                                const next = [...bulkEditRows];
-                                next[idx] = {
-                                  ...next[idx],
-                                  isOff,
-                                  startTime: "",
-                                  endTime: "",
-                                };
-                                setBulkEditRows(next);
-                              }}
-                              className="rounded border border-slate-300 px-1.5 py-1 text-xs"
-                            >
-                              <option value="work">出勤</option>
-                              <option value="off">休日</option>
-                            </select>
-                          </td>
-                          <td className="px-2 py-2">
-                            <input
-                              type="text"
-                              value={row.note || ""}
-                              onChange={(e) => {
-                                const next = [...bulkEditRows];
-                                next[idx] = {
-                                  ...next[idx],
-                                  note: e.target.value,
-                                };
-                                setBulkEditRows(next);
-                              }}
-                              placeholder="備考・担当"
-                              className="w-28 rounded border border-slate-300 px-2 py-1 text-xs"
-                            />
-                          </td>
-                          <td className="px-2 py-2 text-[11px] text-slate-500">
-                            {row.sourceWorkplace || "手動"}
-                          </td>
-                          <td className="px-2 py-2 text-right">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setBulkEditRows((prev) =>
-                                  prev.filter((_, i) => i !== idx)
-                                )
-                              }
-                              className="rounded p-1 text-rose-600 hover:bg-rose-50"
-                              title="この行を削除"
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                <div className="divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200 bg-white">
+                  {bulkEditRows.map((row, idx) => (
+                    <div
+                      key={row.id}
+                      className="flex flex-col gap-1.5 p-2.5 hover:bg-slate-50 sm:flex-row sm:items-center sm:justify-between sm:gap-2 sm:px-3 sm:py-2"
+                    >
+                      <div className="flex items-center gap-1.5 sm:gap-2">
+                        <input
+                          type="date"
+                          value={row.date}
+                          onChange={(e) => {
+                            const next = [...bulkEditRows];
+                            next[idx] = { ...next[idx], date: e.target.value };
+                            setBulkEditRows(next);
+                          }}
+                          className="min-w-0 flex-1 rounded border border-slate-300 px-1.5 py-1 text-xs sm:w-32 sm:flex-none sm:px-2"
+                        />
+                        <input
+                          type="text"
+                          value={row.label}
+                          onChange={(e) => {
+                            const next = [...bulkEditRows];
+                            next[idx] = { ...next[idx], label: e.target.value };
+                            setBulkEditRows(next);
+                          }}
+                          placeholder="シフト名"
+                          className="w-20 rounded border border-slate-300 px-2 py-1 text-xs sm:w-24"
+                        />
+                        <select
+                          value={row.isOff ? "off" : "work"}
+                          onChange={(e) => {
+                            const isOff = e.target.value === "off";
+                            const next = [...bulkEditRows];
+                            next[idx] = {
+                              ...next[idx],
+                              isOff,
+                              startTime: "",
+                              endTime: "",
+                            };
+                            setBulkEditRows(next);
+                          }}
+                          className="shrink-0 rounded border border-slate-300 bg-white px-1.5 py-1 text-xs"
+                        >
+                          <option value="work">出勤</option>
+                          <option value="off">休日</option>
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setBulkEditRows((prev) =>
+                              prev.filter((_, i) => i !== idx)
+                            )
+                          }
+                          className="shrink-0 rounded p-1 text-rose-600 hover:bg-rose-50 sm:hidden"
+                          title="この行を削除"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+
+                      <div className="flex flex-1 items-center gap-1.5 sm:gap-2">
+                        <input
+                          type="text"
+                          value={row.note || ""}
+                          onChange={(e) => {
+                            const next = [...bulkEditRows];
+                            next[idx] = {
+                              ...next[idx],
+                              note: e.target.value,
+                            };
+                            setBulkEditRows(next);
+                          }}
+                          placeholder="備考・担当"
+                          className="min-w-0 flex-1 rounded border border-slate-300 px-2 py-1 text-xs"
+                        />
+                        <span
+                          className="shrink-0 whitespace-nowrap rounded bg-slate-100 px-2 py-1 text-[10px] font-medium text-slate-600"
+                          title={row.sourceWorkplace || "手動"}
+                        >
+                          {row.sourceWorkplace || "手動"}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setBulkEditRows((prev) =>
+                              prev.filter((_, i) => i !== idx)
+                            )
+                          }
+                          className="hidden shrink-0 rounded p-1 text-rose-600 hover:bg-rose-50 sm:inline-flex"
+                          title="この行を削除"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               )}
             </div>
