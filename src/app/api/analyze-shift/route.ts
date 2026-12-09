@@ -401,11 +401,6 @@ ${targetRule}
                       description:
                         "このセルの真上にある曜日（例: '月', '火', '水', '木', '金', '土', '日'）",
                     },
-                    cell_bg: {
-                      type: Type.STRING,
-                      description:
-                        "セルの背景色（'white'=白, 'gray'=グレー塗りつぶし, 'colored'=黄/緑/橙/青など色付き）",
-                    },
                     raw_symbol: {
                       type: Type.STRING,
                       description:
@@ -417,7 +412,7 @@ ${targetRule}
                         "セル下段の小さな備考文字（例: 下伊那, 会議）。なければ空文字 ''",
                     },
                   },
-                  required: ["day_label", "dow", "cell_bg", "raw_symbol", "note"],
+                  required: ["day_label", "dow", "raw_symbol", "note"],
                 },
               },
             },
@@ -500,9 +495,13 @@ ${targetRule}
                   : ThinkingLevel.MEDIUM,
               };
             } else if (useThinkingBudget) {
-              // 34列マトリクスの土日空白誤カウント防止のため 1024 トークンを確保
+              // 2段拡大切り出し画像は17列ずつで視認性が高いため思考トークンを抑えて高速化
               config.thinkingConfig = {
-                thinkingBudget: 1024,
+                thinkingBudget: isMatrixCropped
+                  ? scheduleKind === "weekly"
+                    ? 0
+                    : 256
+                  : 512,
               };
             }
           }

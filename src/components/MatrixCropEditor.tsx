@@ -207,7 +207,7 @@ export default function MatrixCropEditor({
         stripH
       );
 
-      const stitched = canvas.toDataURL("image/jpeg", 0.94);
+      const stitched = canvas.toDataURL("image/jpeg", 0.85);
       setStitchedPreview(stitched);
       onStitchedChange(stitched);
     };
