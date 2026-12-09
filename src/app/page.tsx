@@ -1726,6 +1726,13 @@ export default function HomePage() {
                               : shift.label === "日勤"
                                 ? ""
                                 : shift.label;
+                            const displayNote =
+                              shift.note ||
+                              (shift.isOff &&
+                              shift.label &&
+                              !/^(休|休み|休日|公|公休)$/.test(shift.label.trim())
+                                ? shift.label
+                                : "");
 
                             return (
                               <div
@@ -1765,9 +1772,9 @@ export default function HomePage() {
                                 </div>
                                 <div
                                   className="mt-0.5 h-[11px] truncate text-[8px] leading-tight text-slate-600 sm:h-[13px] sm:text-[9px]"
-                                  title={shift.note || undefined}
+                                  title={displayNote || undefined}
                                 >
-                                  {shift.note || "\u00A0"}
+                                  {displayNote || "\u00A0"}
                                 </div>
                               </div>
                             );
@@ -1848,6 +1855,13 @@ export default function HomePage() {
                                 : shift.label === "日勤"
                                   ? ""
                                   : shift.label;
+                              const displayNote =
+                                shift.note ||
+                                (shift.isOff &&
+                                shift.label &&
+                                !/^(休|休み|休日|公|公休)$/.test(shift.label.trim())
+                                  ? shift.label
+                                  : "");
                               return (
                                 <div
                                   key={shift.id}
@@ -1889,9 +1903,9 @@ export default function HomePage() {
                                       {shift.isOff ? "休日" : "出勤"}
                                     </div>
                                   </div>
-                                  {shift.note && (
+                                  {displayNote && (
                                     <div className="pl-4 text-[10px] leading-tight text-slate-600">
-                                      {shift.note}
+                                      {displayNote}
                                     </div>
                                   )}
                                 </div>
