@@ -1378,22 +1378,39 @@ export default function HomePage() {
             {/* カレンダー上部バー（外枠なし）: 西暦・月コンボボックス + 表示切替 + 家族メンバーフィルター */}
             <div className="flex shrink-0 flex-col gap-2 px-0.5 sm:gap-3 lg:flex-row lg:items-center lg:justify-between">
               <div className="flex items-center justify-between gap-2">
-                {/* 統合年月コンボボックス（開くと西暦・月を2列リストで同時選択可能） */}
-                <div className="relative">
+                {/* 統合年月コンボボックス + 先月 / 当月 / 翌月ボタン */}
+                <div className="flex items-center gap-1 sm:gap-1.5">
                   <button
                     type="button"
-                    onClick={() => setShowYearMonthPicker((prev) => !prev)}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-sm font-bold text-slate-900 shadow-2xs hover:bg-slate-50 sm:px-3.5 sm:text-base"
+                    onClick={() => {
+                      const [y, m] = currentYearMonth.split("-").map(Number);
+                      const dt = new Date(Date.UTC(y, m - 2, 1));
+                      setCurrentYearMonth(
+                        `${dt.getUTCFullYear()}-${String(
+                          dt.getUTCMonth() + 1
+                        ).padStart(2, "0")}`
+                      );
+                    }}
+                    title="先月へ"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-700 shadow-2xs hover:bg-slate-50 sm:h-9 sm:w-9"
                   >
-                    <span>
-                      {currentYearMonth.split("-")[0]}年{" "}
-                      {Number(currentYearMonth.split("-")[1])}月
-                    </span>
-                    <ChevronDown
-                      className={`h-4 w-4 text-slate-500 transition-transform ${showYearMonthPicker ? "rotate-180" : ""
-                        }`}
-                    />
+                    <ChevronLeft className="h-4 w-4" />
                   </button>
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setShowYearMonthPicker((prev) => !prev)}
+                      className="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-sm font-bold text-slate-900 shadow-2xs hover:bg-slate-50 sm:gap-1.5 sm:px-3.5 sm:text-base"
+                    >
+                      <span>
+                        {currentYearMonth.split("-")[0]}年{" "}
+                        {Number(currentYearMonth.split("-")[1])}月
+                      </span>
+                      <ChevronDown
+                        className={`h-4 w-4 text-slate-500 transition-transform ${showYearMonthPicker ? "rotate-180" : ""
+                          }`}
+                      />
+                    </button>
 
                   {showYearMonthPicker && (
                     <>
@@ -1490,6 +1507,37 @@ export default function HomePage() {
                       </div>
                     </>
                   )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const [y, m] = currentYearMonth.split("-").map(Number);
+                      const dt = new Date(Date.UTC(y, m, 1));
+                      setCurrentYearMonth(
+                        `${dt.getUTCFullYear()}-${String(
+                          dt.getUTCMonth() + 1
+                        ).padStart(2, "0")}`
+                      );
+                    }}
+                    title="翌月へ"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-700 shadow-2xs hover:bg-slate-50 sm:h-9 sm:w-9"
+                  >
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const now = new Date();
+                      setCurrentYearMonth(
+                        `${now.getFullYear()}-${String(
+                          now.getMonth() + 1
+                        ).padStart(2, "0")}`
+                      );
+                    }}
+                    className="inline-flex h-8 items-center rounded-xl border border-blue-200 bg-blue-50 px-2.5 text-xs font-bold text-blue-700 shadow-2xs hover:bg-blue-100 sm:h-9 sm:px-3"
+                  >
+                    当月
+                  </button>
                 </div>
 
                 {/* カレンダー / リスト 表示切り替え */}
@@ -1660,11 +1708,9 @@ export default function HomePage() {
                                     {member.name.split("（")[0]}
                                   </span>
                                   <span
-                                    className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full text-[8px] font-bold text-white sm:hidden"
+                                    className="h-2 w-2 shrink-0 rounded-full sm:hidden"
                                     style={{ backgroundColor: member.color }}
-                                  >
-                                    {member.name.slice(0, 1)}
-                                  </span>
+                                  />
                                   {displayBadge && (
                                     <span
                                       className={`truncate rounded px-1 text-center font-semibold ${shift.isOff
