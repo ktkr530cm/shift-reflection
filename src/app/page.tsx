@@ -1647,12 +1647,12 @@ export default function HomePage() {
                                     openShiftEditModal(cell.dateStr, shift);
                                   }
                                 }}
-                                className="flex flex-col rounded border bg-white px-1 py-0.5 text-[9px] leading-tight shadow-2xs transition hover:ring-2 hover:ring-blue-400/50 sm:rounded-md sm:px-1.5 sm:py-1 sm:text-[11px]"
+                                className="flex flex-col rounded-r border-l-[3px] pl-1 pr-0.5 py-0.5 text-[9px] leading-tight transition hover:bg-slate-100/80 sm:pl-1.5 sm:pr-1 sm:py-0.5 sm:text-[11px]"
                                 style={{
-                                  borderColor: `${member.color}60`,
+                                  borderLeftColor: member.color,
                                 }}
                               >
-                                <div className="flex min-h-[14px] min-w-0 items-center gap-0.5 sm:min-h-[18px] sm:gap-1">
+                                <div className="flex min-h-[14px] min-w-0 items-center gap-1 sm:min-h-[18px]">
                                   <span
                                     className="hidden shrink-0 truncate font-bold sm:inline"
                                     style={{ color: member.color }}
@@ -1660,9 +1660,11 @@ export default function HomePage() {
                                     {member.name.split("（")[0]}
                                   </span>
                                   <span
-                                    className="h-1.5 w-1.5 shrink-0 rounded-full sm:hidden"
+                                    className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full text-[8px] font-bold text-white sm:hidden"
                                     style={{ backgroundColor: member.color }}
-                                  />
+                                  >
+                                    {member.name.slice(0, 1)}
+                                  </span>
                                   {displayBadge && (
                                     <span
                                       className={`truncate rounded px-1 text-center font-semibold ${shift.isOff
@@ -1768,9 +1770,9 @@ export default function HomePage() {
                                       openShiftEditModal(cell.dateStr, shift);
                                     }
                                   }}
-                                  className="flex cursor-pointer flex-col gap-1 rounded-xl border bg-white px-3 py-2 transition hover:ring-2 hover:ring-blue-400/50"
+                                  className="flex cursor-pointer flex-col gap-1 rounded-r-lg border-l-4 bg-slate-50/60 px-2.5 py-1.5 transition hover:bg-slate-100"
                                   style={{
-                                    borderColor: `${member.color}60`,
+                                    borderLeftColor: member.color,
                                   }}
                                 >
                                   <div className="flex items-center justify-between gap-2">
