@@ -1158,11 +1158,10 @@ export default function HomePage() {
 
   if (authLoading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-50">
-        <div className="flex items-center gap-3 text-slate-600">
-          <RefreshCw className="h-6 w-6 animate-spin text-blue-600" />
-          <span className="font-medium">Googleアカウント認証を確認中...</span>
-        </div>
+      <div className="flex min-h-screen flex-col items-center justify-center bg-gradient-to-b from-blue-50 to-slate-50 p-4">
+        <h1 className="text-2xl font-extrabold tracking-tight text-slate-900">
+          ファミシフト AI
+        </h1>
       </div>
     );
   }
@@ -1231,11 +1230,10 @@ export default function HomePage() {
 
   if (loading || !db) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-50">
-        <div className="flex items-center gap-3 text-slate-600">
-          <RefreshCw className="h-6 w-6 animate-spin text-blue-600" />
-          <span className="font-medium">家族共有シフトを同期中...</span>
-        </div>
+      <div className="flex min-h-screen flex-col items-center justify-center bg-gradient-to-b from-blue-50 to-slate-50 p-4">
+        <h1 className="text-2xl font-extrabold tracking-tight text-slate-900">
+          ファミシフト AI
+        </h1>
       </div>
     );
   }
