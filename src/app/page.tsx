@@ -157,6 +157,7 @@ export default function HomePage() {
   const [newFillHolidayAsOff, setNewFillHolidayAsOff] = useState(true);
   const [newHolidayBlankType, setNewHolidayBlankType] = useState<"off" | "work">("off");
   const [editingMember, setEditingMember] = useState<FamilyMember | null>(null);
+  const [showAddMemberForm, setShowAddMemberForm] = useState(false);
 
   // アカウント別シフト一括編集モーダル
   const [showBulkEditModal, setShowBulkEditModal] = useState(false);
@@ -969,6 +970,7 @@ export default function HomePage() {
       setNewMemberEmail("");
       setNewMemberRole("");
       setNewMemberTargetName("");
+      setShowAddMemberForm(false);
       showToast("家族メンバーを追加しました！");
     } catch (err) {
       console.error(err);
@@ -2704,14 +2706,34 @@ export default function HomePage() {
                   ))}
                 </div>
 
-                {/* メンバー追加フォーム */}
-                <form
-                  onSubmit={handleAddFamilyMember}
-                  className="mt-6 space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4"
-                >
-                  <div className="text-xs font-bold text-slate-800">
-                    ＋ 新しい家族メンバーを追加
-                  </div>
+                {/* メンバー追加ボタン / 折りたたみフォーム */}
+                {!showAddMemberForm ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowAddMemberForm(true)}
+                    className="mt-4 flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-blue-300 bg-blue-50/50 py-2.5 text-xs font-bold text-blue-700 transition hover:bg-blue-50"
+                  >
+                    <Plus className="h-4 w-4" />
+                    <span>新しい家族メンバーを追加</span>
+                  </button>
+                ) : (
+                  <form
+                    onSubmit={handleAddFamilyMember}
+                    className="mt-6 space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4"
+                  >
+                    <div className="flex items-center justify-between">
+                      <div className="text-xs font-bold text-slate-800">
+                        ＋ 新しい家族メンバーを追加
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowAddMemberForm(false)}
+                        className="rounded-lg p-1 text-slate-400 hover:bg-slate-200/60"
+                        title="閉じる"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
                   <div className="grid gap-3 sm:grid-cols-2">
                     <div>
                       <label className="block text-[11px] font-semibold text-slate-600">
@@ -2825,13 +2847,23 @@ export default function HomePage() {
                       </div>
                     </div>
                   </div>
-                  <button
-                    type="submit"
-                    className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-700"
-                  >
-                    メンバーを登録する
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="submit"
+                      className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-700"
+                    >
+                      メンバーを登録する
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowAddMemberForm(false)}
+                      className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100"
+                    >
+                      キャンセル
+                    </button>
+                  </div>
                 </form>
+                )}
               </div>
             </div>
 
