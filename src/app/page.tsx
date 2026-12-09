@@ -1156,12 +1156,11 @@ export default function HomePage() {
 
   if (authLoading) {
     return (
-      <div className="fixed inset-0 z-50 h-screen w-screen overflow-hidden bg-slate-50">
-        <img
-          src="/icon-512.png"
-          alt="ファミシフト AI"
-          className="h-full w-full object-cover"
-        />
+      <div className="flex min-h-screen items-center justify-center bg-slate-50">
+        <div className="flex items-center gap-3 text-slate-600">
+          <RefreshCw className="h-6 w-6 animate-spin text-blue-600" />
+          <span className="font-medium">Googleアカウント認証を確認中...</span>
+        </div>
       </div>
     );
   }
@@ -1200,11 +1199,9 @@ export default function HomePage() {
     return (
       <div className="flex min-h-screen items-center justify-center bg-gradient-to-b from-blue-50 to-slate-50 p-4">
         <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-lg">
-          <img
-            src="/icon-192.png"
-            alt="ファミシフト AI"
-            className="mx-auto h-14 w-14 rounded-2xl shadow-sm"
-          />
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-600 text-white shadow-sm">
+            <CalendarDays className="h-6 w-6" />
+          </div>
           <h1 className="mt-4 text-xl font-bold text-slate-900">
             ファミシフト AI
           </h1>
@@ -1232,12 +1229,11 @@ export default function HomePage() {
 
   if (loading || !db) {
     return (
-      <div className="fixed inset-0 z-50 h-screen w-screen overflow-hidden bg-slate-50">
-        <img
-          src="/icon-512.png"
-          alt="ファミシフト AI"
-          className="h-full w-full object-cover"
-        />
+      <div className="flex min-h-screen items-center justify-center bg-slate-50">
+        <div className="flex items-center gap-3 text-slate-600">
+          <RefreshCw className="h-6 w-6 animate-spin text-blue-600" />
+          <span className="font-medium">家族共有シフトを同期中...</span>
+        </div>
       </div>
     );
   }
