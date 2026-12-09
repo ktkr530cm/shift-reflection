@@ -1300,8 +1300,23 @@ export default function HomePage() {
         </div>
       )}
 
+      {/* モバイル用上部ログインアカウント表示（右上） */}
+      <div className="mx-auto flex w-full max-w-6xl items-center justify-end px-2.5 pt-1.5 md:hidden">
+        <button
+          type="button"
+          onClick={() => setShowAuthModal(true)}
+          className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 shadow-2xs hover:bg-slate-50"
+        >
+          <span className="flex h-4 w-4 items-center justify-center rounded-full bg-blue-600 text-[9px] font-bold text-white">
+            G
+          </span>
+          <span className="max-w-[110px] truncate">{currentLoggedUser.name}</span>
+        </button>
+      </div>
+
       {/* PC用上部ナビゲーションタブ（スマホでは下部固定ナビを表示） */}
-      <div className="mx-auto hidden max-w-6xl gap-1 overflow-x-auto border-b border-slate-200 px-4 pt-2 md:flex">
+      <div className="mx-auto hidden max-w-6xl items-center justify-between gap-2 border-b border-slate-200 px-4 pt-2 md:flex">
+        <div className="flex gap-1 overflow-x-auto">
         <button
           onClick={() => setActiveTab("calendar")}
           className={`flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-semibold transition ${activeTab === "calendar"
@@ -1355,6 +1370,22 @@ export default function HomePage() {
         >
           <Pencil className="h-4 w-4" />
           <span>一括編集</span>
+        </button>
+        </div>
+
+        {/* 右上：ログイン中アカウント */}
+        <button
+          type="button"
+          onClick={() => setShowAuthModal(true)}
+          className="mb-1 flex shrink-0 items-center gap-2 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-50"
+          title={currentLoggedUser.email}
+        >
+          <span className="flex h-5 w-5 items-center justify-center rounded-full bg-blue-600 text-[10px] font-bold text-white">
+            G
+          </span>
+          <span className="max-w-[140px] truncate font-bold text-slate-900">
+            {currentLoggedUser.name}
+          </span>
         </button>
       </div>
 
@@ -2549,67 +2580,43 @@ export default function HomePage() {
           </div>
         )}
 
-        {/* ======================== TAB 4: アカウント・API設定・家族管理 ======================== */}
+        {/* ======================== TAB 4: アカウント（ログインアカウント・連携アカウントのみ） ======================== */}
         {activeTab === "family" && (
-          <div className="grid gap-6 md:grid-cols-12">
-            {/* 左側: ログイン中アカウント & APIキー設定 & 家族メンバー一覧 */}
-            <div className="space-y-5 md:col-span-7">
-              {/* アカウント切り替え & Gemini API設定カード */}
-              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                <h2 className="text-sm font-bold text-slate-900">
-                  アカウント・API設定
-                </h2>
-                <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                  <button
-                    onClick={() => setShowAuthModal(true)}
-                    className="flex items-center justify-between gap-2 rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-3 text-left hover:bg-slate-100"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-blue-600 text-xs font-bold text-white">
-                        G
-                      </span>
-                      <div className="min-w-0">
-                        <div className="text-[11px] font-semibold text-slate-500">
-                          ログイン中アカウント
-                        </div>
-                        <div className="truncate text-sm font-bold text-slate-900">
-                          {currentLoggedUser.name}
-                        </div>
+          <div className="mx-auto max-w-3xl space-y-5">
+            {/* ログイン中アカウント */}
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+              <h2 className="text-sm font-bold text-slate-900">
+                ログインアカウント
+              </h2>
+              <div className="mt-3">
+                <button
+                  onClick={() => setShowAuthModal(true)}
+                  className="flex w-full items-center justify-between gap-2 rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-3 text-left hover:bg-slate-100"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-blue-600 text-xs font-bold text-white">
+                      G
+                    </span>
+                    <div className="min-w-0">
+                      <div className="truncate text-sm font-bold text-slate-900">
+                        {currentLoggedUser.name}
+                      </div>
+                      <div className="truncate text-[11px] text-slate-500">
+                        {currentLoggedUser.email}
                       </div>
                     </div>
-                    <span className="shrink-0 rounded-lg bg-white px-2.5 py-1 text-xs font-bold text-blue-600 border border-slate-200">
-                      切替
-                    </span>
-                  </button>
-
-                  <button
-                    onClick={() => setShowApiKeyModal(true)}
-                    className="flex items-center justify-between gap-2 rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-3 text-left hover:bg-slate-100"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-700">
-                        <KeyRound className="h-4 w-4" />
-                      </span>
-                      <div className="min-w-0">
-                        <div className="text-[11px] font-semibold text-slate-500">
-                          Gemini APIキー
-                        </div>
-                        <div className="truncate text-sm font-bold text-slate-900">
-                          {geminiApiKey ? "設定済み" : "未設定"}
-                        </div>
-                      </div>
-                    </div>
-                    <span className="shrink-0 rounded-lg bg-white px-2.5 py-1 text-xs font-bold text-amber-700 border border-slate-200">
-                      設定
-                    </span>
-                  </button>
-                </div>
+                  </div>
+                  <span className="shrink-0 rounded-lg bg-white px-2.5 py-1 text-xs font-bold text-blue-600 border border-slate-200">
+                    切替
+                  </span>
+                </button>
               </div>
+            </div>
 
-              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-                <h2 className="text-base font-bold text-slate-900">
-                  家族メンバーとGoogleアカウント連携
-                </h2>
+            <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+              <h2 className="text-base font-bold text-slate-900">
+                連携アカウント
+              </h2>
                 <p className="mt-1 text-xs text-slate-500">
                   各自が自分のGoogleアカウントでログインし、共通のシフトカレンダーを閲覧・更新できます。
                 </p>
@@ -2863,63 +2870,6 @@ export default function HomePage() {
                 </form>
                 )}
               </div>
-            </div>
-
-            {/* 右側: 家族招待コード & 本番Google OAuth設定ガイド */}
-            <div className="space-y-5 md:col-span-5">
-              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-                <div className="flex items-center gap-2 text-base font-bold text-slate-900">
-                  <Share2 className="h-5 w-5 text-blue-600" />
-                  <span>家族招待コード・URL共有</span>
-                </div>
-                <p className="mt-1 text-xs text-slate-500">
-                  家族に以下の招待コードを共有すると、同じファミリーカレンダーに参加できます。
-                </p>
-
-                <div className="mt-4 flex items-center justify-between rounded-xl border border-blue-200 bg-blue-50 px-4 py-3">
-                  <div>
-                    <div className="text-[10px] font-semibold text-blue-600">
-                      ファミリー招待コード
-                    </div>
-                    <div className="font-mono text-base font-bold text-blue-950">
-                      {db.inviteCode}
-                    </div>
-                  </div>
-                  <button
-                    onClick={() => {
-                      navigator.clipboard.writeText(db.inviteCode);
-                      showToast("招待コードをコピーしました");
-                    }}
-                    className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
-                  >
-                    コピー
-                  </button>
-                </div>
-              </div>
-
-              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-                <h3 className="text-sm font-bold text-slate-900">
-                  Googleログイン（本番OAuth / ローカルモック両対応）
-                </h3>
-                <p className="mt-2 text-xs leading-relaxed text-slate-600">
-                  現在はローカルですぐに家族全員分の動作を試せるよう、ワンクリックの
-                  <strong>「Googleアカウント（ローカル家族デモ）」</strong>
-                  が有効になっています。
-                </p>
-                <div className="mt-3 rounded-xl bg-slate-900 p-3 font-mono text-[11px] text-slate-200">
-                  <div># .env.local に設定するだけで本番Google認証に自動切替</div>
-                  <div className="text-emerald-400">
-                    GEMINI_API_KEY=&quot;AIzaSy...&quot;
-                  </div>
-                  <div className="text-sky-400">
-                    GOOGLE_CLIENT_ID=&quot;xxx.apps.googleusercontent.com&quot;
-                  </div>
-                  <div className="text-sky-400">
-                    GOOGLE_CLIENT_SECRET=&quot;GOCSPX-...&quot;
-                  </div>
-                </div>
-              </div>
-            </div>
           </div>
         )}
       </main>
