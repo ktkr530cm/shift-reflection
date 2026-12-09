@@ -1156,15 +1156,12 @@ export default function HomePage() {
 
   if (authLoading) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center bg-slate-50 p-4">
+      <div className="fixed inset-0 z-50 h-screen w-screen overflow-hidden bg-slate-50">
         <img
           src="/icon-512.png"
           alt="ファミシフト AI"
-          className="h-24 w-24 rounded-3xl shadow-md"
+          className="h-full w-full object-cover"
         />
-        <div className="mt-4 text-lg font-bold tracking-wide text-slate-800">
-          ファミシフト AI
-        </div>
       </div>
     );
   }
@@ -1235,15 +1232,12 @@ export default function HomePage() {
 
   if (loading || !db) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center bg-slate-50 p-4">
+      <div className="fixed inset-0 z-50 h-screen w-screen overflow-hidden bg-slate-50">
         <img
           src="/icon-512.png"
           alt="ファミシフト AI"
-          className="h-24 w-24 rounded-3xl shadow-md"
+          className="h-full w-full object-cover"
         />
-        <div className="mt-4 text-lg font-bold tracking-wide text-slate-800">
-          ファミシフト AI
-        </div>
       </div>
     );
   }
