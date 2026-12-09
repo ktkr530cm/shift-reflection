@@ -3345,8 +3345,8 @@ export default function HomePage() {
 
       {/* ======================== モーダル5: アカウント別シフト一括編集 ======================== */}
       {showBulkEditModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="flex max-h-[90vh] w-full max-w-4xl flex-col rounded-2xl bg-white shadow-xl">
+        <div className="fixed inset-0 bottom-[62px] z-30 flex items-center justify-center bg-slate-900/50 p-2 sm:p-4 md:bottom-0 md:z-50">
+          <div className="flex max-h-full w-full max-w-4xl flex-col rounded-2xl bg-white shadow-xl md:max-h-[90vh]">
             <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
               <div>
                 <h3 className="text-base font-bold text-slate-900">
@@ -3570,8 +3570,11 @@ export default function HomePage() {
       {/* ======================== スマホ用下部固定ボトムナビゲーション ======================== */}
       <nav className="fixed bottom-0 left-0 right-0 z-40 grid w-full max-w-full grid-cols-5 items-end overflow-hidden border-t border-slate-200 bg-white/95 px-2 pt-1 pb-[max(0.35rem,env(safe-area-inset-bottom))] backdrop-blur md:hidden">
         <button
-          onClick={() => setActiveTab("calendar")}
-          className={`flex min-w-0 w-full flex-col items-center justify-center gap-0.5 px-0.5 py-1.5 text-[10px] font-bold tracking-tight ${activeTab === "calendar" ? "text-blue-600" : "text-slate-500"
+          onClick={() => {
+            setShowBulkEditModal(false);
+            setActiveTab("calendar");
+          }}
+          className={`flex min-w-0 w-full flex-col items-center justify-center gap-0.5 px-0.5 py-1.5 text-[10px] font-bold tracking-tight ${!showBulkEditModal && activeTab === "calendar" ? "text-blue-600" : "text-slate-500"
             }`}
         >
           <CalendarIcon className="h-5 w-5 shrink-0" />
@@ -3589,7 +3592,10 @@ export default function HomePage() {
 
         {/* 中央：画像取り込みメインボタン */}
         <button
-          onClick={() => setActiveTab("upload")}
+          onClick={() => {
+            setShowBulkEditModal(false);
+            setActiveTab("upload");
+          }}
           className="flex min-w-0 w-full flex-col items-center justify-center gap-0.5 px-0.5 py-1 text-[10px] font-bold tracking-tight"
         >
           <span
@@ -3609,8 +3615,11 @@ export default function HomePage() {
         </button>
 
         <button
-          onClick={() => setActiveTab("symbols")}
-          className={`flex min-w-0 w-full flex-col items-center justify-center gap-0.5 px-0.5 py-1.5 text-[10px] font-bold tracking-tight ${activeTab === "symbols" ? "text-blue-600" : "text-slate-500"
+          onClick={() => {
+            setShowBulkEditModal(false);
+            setActiveTab("symbols");
+          }}
+          className={`flex min-w-0 w-full flex-col items-center justify-center gap-0.5 px-0.5 py-1.5 text-[10px] font-bold tracking-tight ${!showBulkEditModal && activeTab === "symbols" ? "text-blue-600" : "text-slate-500"
             }`}
         >
           <Clock className="h-5 w-5 shrink-0" />
@@ -3618,8 +3627,11 @@ export default function HomePage() {
         </button>
 
         <button
-          onClick={() => setActiveTab("family")}
-          className={`flex min-w-0 w-full flex-col items-center justify-center gap-0.5 px-0.5 py-1.5 text-[10px] font-bold tracking-tight ${activeTab === "family" ? "text-blue-600" : "text-slate-500"
+          onClick={() => {
+            setShowBulkEditModal(false);
+            setActiveTab("family");
+          }}
+          className={`flex min-w-0 w-full flex-col items-center justify-center gap-0.5 px-0.5 py-1.5 text-[10px] font-bold tracking-tight ${!showBulkEditModal && activeTab === "family" ? "text-blue-600" : "text-slate-500"
             }`}
         >
           <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-blue-600 text-[10px] font-bold text-white">
