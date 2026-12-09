@@ -115,7 +115,18 @@ export function getFirebaseFirestore(): Firestore | null {
   return firestoreInstance;
 }
 
+export function isInAppBrowser(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent || "";
+  return /Line\/|FBAN|FBAV|Instagram|Twitter|MicroMessenger/i.test(ua);
+}
+
 export async function signInWithGoogle(): Promise<void> {
+  if (isInAppBrowser()) {
+    throw new Error(
+      "LINEなどのアプリ内ブラウザではGoogleログインがブロックされます。画面下の共有ボタン（またはメニュー）から「ブラウザで開く（Safari / Chrome）」を選んで開き直してください。"
+    );
+  }
   const auth = getFirebaseAuth();
   if (!auth) {
     throw new Error("Firebase が設定されていません。環境変数を確認してください。");
