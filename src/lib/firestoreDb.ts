@@ -21,6 +21,7 @@ export const COLLECTIONS = {
   SHIFT_MASTERS: "shift_masters",
   OCR_PRESETS: "ocr_presets",
   FAMILY_MEMBERS: "family_members",
+  FAMILY_SETTINGS: "family_settings",
 } as const;
 
 export interface OcrPresetRanges {
@@ -380,6 +381,42 @@ export function subscribeOcrPreset(
     (err) => {
       console.error("ocr_presets subscribe error:", err);
     }
+  );
+}
+
+export function subscribeGeminiApiKey(
+  onData: (apiKey: string) => void
+): Unsubscribe {
+  const db = getFirebaseFirestore();
+  if (!db) return () => {};
+  return onSnapshot(
+    doc(db, COLLECTIONS.FAMILY_SETTINGS, "gemini"),
+    (docSnap) => {
+      if (docSnap.exists()) {
+        const d = docSnap.data() as { apiKey?: string };
+        if (d.apiKey) {
+          onData(d.apiKey);
+        }
+      }
+    },
+    () => {
+      // ルール未追加時などはローカルストレージのみで動作継続
+    }
+  );
+}
+
+export async function saveGeminiApiKeyToFirestore(
+  apiKey: string
+): Promise<void> {
+  const db = getFirebaseFirestore();
+  if (!db) return;
+  await setDoc(
+    doc(db, COLLECTIONS.FAMILY_SETTINGS, "gemini"),
+    {
+      apiKey,
+      updated_at: new Date().toISOString(),
+    },
+    { merge: true }
   );
 }
 

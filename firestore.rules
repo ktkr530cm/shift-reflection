@@ -29,5 +29,9 @@ service cloud.firestore {
     match /family_members/{memberId} {
       allow read, write: if isAllowedFamilyUser();
     }
+
+    match /family_settings/{settingId} {
+      allow read, write: if isAllowedFamilyUser();
+    }
   }
 }

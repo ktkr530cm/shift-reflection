@@ -16,10 +16,12 @@ import {
   deleteFamilyMemberAndShifts,
   deleteShiftDoc,
   saveFamilyMemberDoc,
+  saveGeminiApiKeyToFirestore,
   saveShiftMastersBatch,
   seedDefaultMastersIfEmpty,
   seedDefaultMembersIfEmpty,
   subscribeFamilyMembers,
+  subscribeGeminiApiKey,
   subscribeShiftMasters,
   subscribeShifts,
 } from "@/lib/firestoreDb";
@@ -295,10 +297,18 @@ export default function HomePage() {
       }
     );
 
+    const unsubGeminiKey = subscribeGeminiApiKey((remoteKey) => {
+      if (remoteKey) {
+        setGeminiApiKey((prev) => prev || remoteKey);
+        localStorage.setItem("SHIFT_APP_GEMINI_KEY", remoteKey);
+      }
+    });
+
     return () => {
       unsubShifts();
       unsubMasters();
       unsubMembers();
+      unsubGeminiKey();
     };
   }, [firebaseUser]);
 
@@ -3105,12 +3115,17 @@ export default function HomePage() {
                 キャンセル
               </button>
               <button
-                onClick={() => {
+                onClick={async () => {
                   const trimmed = geminiApiKey.trim();
                   setGeminiApiKey(trimmed);
                   localStorage.setItem("SHIFT_APP_GEMINI_KEY", trimmed);
+                  try {
+                    await saveGeminiApiKeyToFirestore(trimmed);
+                  } catch {
+                    // ignore if rule not yet published
+                  }
                   setShowApiKeyModal(false);
-                  showToast("Gemini APIキーをブラウザに保存しました");
+                  showToast("Gemini APIキーを保存・同期しました");
                 }}
                 className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-700"
               >
