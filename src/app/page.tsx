@@ -124,6 +124,10 @@ export default function HomePage() {
   const [analyzingKind, setAnalyzingKind] = useState<"daily" | "weekly" | null>(
     null
   );
+  const [ocrSpeedMode, setOcrSpeedMode] = useState<"fast" | "accurate">("fast");
+  const ocrCacheRef = useRef<
+    Map<string, { result: ExtractedScheduleResult; model?: string }>
+  >(new Map());
   const [analyzeError, setAnalyzeError] = useState<string | null>(null);
 
   // AIまたはサンプルから抽出された結果
@@ -640,13 +644,65 @@ export default function HomePage() {
     };
   }, [editableShifts, extractedResult, db]);
 
+  // 高速モード時の追加軽量リサイズ（アップロード転送量とAI入力トークンを削減）
+  const downscaleDataUrlForFastMode = (
+    dataUrl: string,
+    maxSide = 1440,
+    quality = 0.82
+  ): Promise<string> =>
+    new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        let w = img.naturalWidth || img.width;
+        let h = img.naturalHeight || img.height;
+        if (!w || !h || (w <= maxSide && h <= maxSide)) {
+          resolve(dataUrl);
+          return;
+        }
+        if (w >= h) {
+          h = Math.round((h * maxSide) / w);
+          w = maxSide;
+        } else {
+          w = Math.round((w * maxSide) / h);
+          h = maxSide;
+        }
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          resolve(dataUrl);
+          return;
+        }
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL("image/jpeg", quality));
+      };
+      img.onerror = () => resolve(dataUrl);
+      img.src = dataUrl;
+    });
+
+  // 画像キャッシュ用の高速フィンガープリント生成（同一画像の再解析を0秒化＆無料枠節約）
+  const buildOcrCacheKey = (
+    img: string,
+    kind: string,
+    useCropped: boolean
+  ) => {
+    const len = img.length;
+    const head = img.slice(0, 96);
+    const mid = img.slice(Math.floor(len / 2), Math.floor(len / 2) + 96);
+    const tail = img.slice(Math.max(0, len - 96));
+    return `${kind}|${useCropped}|${ocrSpeedMode}|${currentYearMonth}|${targetPersonHint.trim()}|${len}|${head}|${mid}|${tail}`;
+  };
+
   // Gemini APIによる画像解析（勤務表 / 担当表）
   const handleAnalyzeWithGemini = async (kind: "daily" | "weekly") => {
     const useCropped =
       kind === "daily"
         ? matrixCropEnabled && Boolean(stitchedDailyImage)
         : weeklyMatrixCropEnabled && Boolean(stitchedWeeklyImage);
-    const imageBase64 =
+    const rawImageBase64 =
       kind === "daily"
         ? useCropped
           ? stitchedDailyImage
@@ -659,31 +715,58 @@ export default function HomePage() {
       : kind === "daily"
         ? dailyMimeType
         : weeklyMimeType;
-    if (!imageBase64) return;
+    if (!rawImageBase64) return;
 
+    const startedAt = performance.now();
     setAnalyzingKind(kind);
     setAnalyzeError(null);
     try {
-      const res = await fetch("/api/analyze-shift", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          imageBase64,
-          mimeType,
-          yearMonth: currentYearMonth,
-          customApiKey: geminiApiKey,
-          targetPersonHint,
-          scheduleKind: kind,
-          isMatrixCropped: useCropped,
-          symbolMasters: db?.symbolMasters || DEFAULT_SYMBOLS,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setAnalyzeError(data.error || "解析に失敗しました");
-        return;
+      const cacheKey = buildOcrCacheKey(rawImageBase64, kind, useCropped);
+      const cached = ocrCacheRef.current.get(cacheKey);
+      let result: ExtractedScheduleResult;
+      let usedModel = "";
+      let fromCache = false;
+
+      if (cached) {
+        result = cached.result;
+        usedModel = cached.model || "cache";
+        fromCache = true;
+      } else {
+        const imageBase64 =
+          ocrSpeedMode === "fast" && !useCropped
+            ? await downscaleDataUrlForFastMode(rawImageBase64, 1440, 0.82)
+            : rawImageBase64;
+        const res = await fetch("/api/analyze-shift", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            imageBase64,
+            mimeType: ocrSpeedMode === "fast" ? "image/jpeg" : mimeType,
+            yearMonth: currentYearMonth,
+            customApiKey: geminiApiKey,
+            targetPersonHint,
+            scheduleKind: kind,
+            isMatrixCropped: useCropped,
+            speedMode: ocrSpeedMode,
+            symbolMasters: db?.symbolMasters || DEFAULT_SYMBOLS,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          setAnalyzeError(data.error || "解析に失敗しました");
+          return;
+        }
+        result = data.result;
+        usedModel = data.meta?.model || "";
+        if (result?.detectedPeople?.length > 0) {
+          ocrCacheRef.current.set(cacheKey, { result, model: usedModel });
+        }
       }
-      const result: ExtractedScheduleResult = data.result;
+
+      const elapsedSec = ((performance.now() - startedAt) / 1000).toFixed(1);
+      const timingNote = fromCache
+        ? "キャッシュ即時"
+        : `${elapsedSec}秒${usedModel ? ` / ${usedModel}` : ""}`;
       // 出典名を明確にして勤務表と担当表が同日共存できるようにする
       const normalizedTitle =
         result.workplaceTitle ||
@@ -750,7 +833,7 @@ export default function HomePage() {
         setSelectedExtractedPersonName(selectedPerson.name);
         showToast(
           `Gemini AIが${kind === "weekly" ? "担当表" : "勤務表"
-          }から ${result.detectedPeople.length} 名のスタッフを検出しました！`
+          }から ${result.detectedPeople.length} 名を検出しました（${timingNote}）`
         );
       } else {
         setAnalyzeError("画像からスタッフ名やシフトを読み取れませんでした。");
@@ -1936,9 +2019,35 @@ export default function HomePage() {
           <div className="space-y-6">
             {/* 共通：抽出したい人物名ヒント */}
             <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-              <label className="block text-xs font-bold text-slate-700">
-                抽出したい人の名前（任意・空欄でも全員自動検出）
-              </label>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="block text-xs font-bold text-slate-700">
+                  抽出したい人の名前（任意・空欄でも全員自動検出）
+                </label>
+                <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-[11px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setOcrSpeedMode("fast")}
+                    className={`rounded-md px-2.5 py-1 transition ${
+                      ocrSpeedMode === "fast"
+                        ? "bg-blue-600 text-white shadow-2xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    ⚡ 高速（数秒）
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOcrSpeedMode("accurate")}
+                    className={`rounded-md px-2.5 py-1 transition ${
+                      ocrSpeedMode === "accurate"
+                        ? "bg-indigo-600 text-white shadow-2xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    🎯 高精度
+                  </button>
+                </div>
+              </div>
               <input
                 type="text"
                 value={targetPersonHint}

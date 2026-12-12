@@ -9,6 +9,8 @@ import { DEFAULT_MEMBERS, DEFAULT_SYMBOLS } from "@/lib/defaultData";
 import { getDayOfWeekJa } from "@/lib/holidays";
 import { ExtractedScheduleResult, ShiftSymbolMaster } from "@/types/shift";
 
+export const maxDuration = 60;
+
 function applySymbolMaster(
   rawText: string,
   aiLabel: string,
@@ -63,6 +65,7 @@ function applySymbolMaster(
 }
 
 export async function POST(request: Request) {
+  const requestStartedAt = Date.now();
   try {
     const body = await request.json();
     const {
@@ -74,8 +77,10 @@ export async function POST(request: Request) {
       scheduleKind,
       isMatrixCropped,
       mode,
+      speedMode,
       symbolMasters: incomingSymbolMasters,
     } = body;
+    const isFastMode = speedMode !== "accurate";
 
     const symbolMasters: ShiftSymbolMaster[] =
       Array.isArray(incomingSymbolMasters) && incomingSymbolMasters.length > 0
@@ -385,7 +390,7 @@ ${targetRule}
         matrix_rows: {
           type: Type.ARRAY,
           description:
-            "layoutが 'matrix' の場合に使用。対象者の1日(index 0)から右端列までの全セル配列（空白・グレーは raw_symbol: '休み'）",
+            "layoutが 'matrix' の場合に使用。対象者の左端から右端までの全セル配列",
           items: {
             type: Type.OBJECT,
             properties: {
@@ -396,77 +401,75 @@ ${targetRule}
               cells: {
                 type: Type.ARRAY,
                 description:
-                  "1日(index 0)から右端列まで1列も飛ばさず順番に入れたセル配列",
+                  "左から右へ1列も飛ばさず並べたセル配列（短縮キー: d=日付ヘッダー, w=曜日, s=上段メイン記号, n=下段備考[ある場合のみ]）",
                 items: {
                   type: Type.OBJECT,
                   properties: {
-                    day_label: {
+                    d: {
                       type: Type.STRING,
                       description:
-                        "このセルの真上にある日付ヘッダーの表記（例: '1', '2', '31', '1/1', '1/2'）。氏名列や右端の集計列は出力しないこと",
+                        "真上の日付ヘッダー（例: '1', '2', '31', '1/1', '12/7〜12/11'）。氏名列や集計列は除外",
                     },
-                    dow: {
+                    w: {
                       type: Type.STRING,
-                      description:
-                        "このセルの真上にある曜日（例: '月', '火', '水', '木', '金', '土', '日'）",
+                      description: "真上の曜日1文字（月/火/水/木/金/土/日）",
                     },
-                    cell_bg: {
+                    s: {
                       type: Type.STRING,
                       description:
-                        "セルの背景色（'white'=白, 'gray'=グレー塗りつぶし, 'colored'=黄/緑/橙/青など色付き）",
+                        "上段メイン記号（例: E, H早, ON1, 育短休）。空白・グレー塗りつぶしは '休み' または ''",
                     },
-                    raw_symbol: {
+                    n: {
                       type: Type.STRING,
                       description:
-                        "セル上段のメイン記号（例: E, H早, ON1, 育短休）。空白・グレー塗りつぶしは '休み' または ''",
-                    },
-                    note: {
-                      type: Type.STRING,
-                      description:
-                        "セル下段の小さな備考文字（例: 下伊那, 会議）。なければ空文字 ''",
+                        "下段の小さな備考文字（例: 下伊那, PC会議, 透析委）。なければ省略または ''",
                     },
                   },
-                  required: ["day_label", "dow", "cell_bg", "raw_symbol", "note"],
+                  required: ["d", "w", "s"],
                 },
               },
             },
             required: ["name", "cells"],
           },
         },
-        assignments: {
-          type: Type.ARRAY,
-          description:
-            "layoutが 'calendar' の場合に使用。対象者の名前・赤枠が記載されているマス（差分）のみ",
-          items: {
-            type: Type.OBJECT,
-            properties: {
-              name: {
-                type: Type.STRING,
-                description: "スタッフ名（例: 阿部）",
-              },
-              date: {
-                type: Type.STRING,
-                description: "日付 YYYY-MM-DD",
-              },
-              role: {
-                type: Type.STRING,
+        ...(isMatrixCropped
+          ? {}
+          : {
+              assignments: {
+                type: Type.ARRAY,
                 description:
-                  "役割・シフト名（例: 当直, カテ当番, OPE早(HBO), 透析早番, 透析日勤, 透析遅番, 休み希望）",
+                  "layoutが 'calendar' の場合に使用。対象者の名前・赤枠が記載されているマス（差分）のみ",
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    p: {
+                      type: Type.STRING,
+                      description: "スタッフ名（例: 阿部）",
+                    },
+                    d: {
+                      type: Type.STRING,
+                      description: "日付 YYYY-MM-DD",
+                    },
+                    r: {
+                      type: Type.STRING,
+                      description:
+                        "役割・シフト名（例: 当直, カテ当番, OPE早(HBO), 透析早番, 透析日勤, 透析遅番, 休み希望）",
+                    },
+                    o: {
+                      type: Type.BOOLEAN,
+                      description:
+                        "休み・休暇ならtrue、勤務・当番・会議等ならfalse",
+                    },
+                    n: {
+                      type: Type.STRING,
+                      description:
+                        "休み希望等セルの補足・休暇名（年休, 希望休, リフ, 午前休等）。なければ省略",
+                    },
+                  },
+                  required: ["p", "d", "r", "o"],
+                },
               },
-              is_off: {
-                type: Type.BOOLEAN,
-                description:
-                  "休み・休暇の場合はtrue、勤務・当番・会議等の予定はfalse",
-              },
-              note: {
-                type: Type.STRING,
-                description:
-                  "休み希望等セルなどに記載された補足・詳細テキストがあれば記入（なければ空文字 ''）",
-              },
-            },
-            required: ["name", "date", "role", "is_off"],
-          },
-        },
+            }),
       },
       required: isMatrixCropped
         ? ["layout", "year", "month", "matrix_rows"]
@@ -482,6 +485,7 @@ ${targetRule}
     ];
 
     let response: any = null;
+    let usedModelName = "";
     let lastOverloadError: any = null;
     let lastError: any = null;
     let useThinkingLevelMedium = true;
@@ -499,17 +503,28 @@ ${targetRule}
             responseSchema,
           };
           if (useMediaResolutionHigh) {
-            config.mediaResolution = MediaResolution.MEDIA_RESOLUTION_HIGH;
+            config.mediaResolution =
+              isFastMode && isMatrixCropped
+                ? MediaResolution.MEDIA_RESOLUTION_MEDIUM
+                : MediaResolution.MEDIA_RESOLUTION_HIGH;
           }
           if (!modelName.includes("pro")) {
             if (useThinkingLevelMedium && modelName.includes("3.")) {
               config.thinkingConfig = {
-                thinkingLevel: ThinkingLevel.MEDIUM,
+                thinkingLevel: isFastMode
+                  ? ThinkingLevel.LOW
+                  : ThinkingLevel.MEDIUM,
               };
             } else if (useThinkingBudget) {
-              // 高精度維持のため 1024 トークン（週担当表は 512）を確保
+              // 高速モード: 切り出し画像は思考0で最速化、全体画像は256。高精度モード: 1024(週担当は512)
               config.thinkingConfig = {
-                thinkingBudget: scheduleKind === "weekly" ? 512 : 1024,
+                thinkingBudget: isFastMode
+                  ? isMatrixCropped
+                    ? 0
+                    : 256
+                  : scheduleKind === "weekly"
+                    ? 512
+                    : 1024,
               };
             }
           }
@@ -531,6 +546,7 @@ ${targetRule}
             ],
             config,
           });
+          usedModelName = modelName;
           return res;
         } catch (err: any) {
           lastError = err;
@@ -651,13 +667,29 @@ ${targetRule}
       next_month_end_day?: number;
       matrix_rows?: {
         name?: string;
-        cells: ({ day_label?: string; raw_symbol?: string; note?: string } | string)[];
+        cells: (
+          | {
+              d?: string;
+              w?: string;
+              s?: string;
+              n?: string;
+              day_label?: string;
+              raw_symbol?: string;
+              note?: string;
+            }
+          | string
+        )[];
       }[];
       assignments?: {
+        p?: string;
+        d?: string;
+        r?: string;
+        o?: boolean;
+        n?: string;
         name?: string;
-        date: string;
-        role: string;
-        is_off: boolean;
+        date?: string;
+        role?: string;
+        is_off?: boolean;
         note?: string;
       }[];
     };
@@ -866,13 +898,17 @@ ${targetRule}
 
         row.cells.forEach((rawCell, idx) => {
           const dayLabel =
-            typeof rawCell === "string" ? "" : (rawCell?.day_label || "").trim();
+            typeof rawCell === "string"
+              ? ""
+              : (rawCell?.d ?? rawCell?.day_label ?? "").trim();
           const rawSymbol =
             typeof rawCell === "string"
               ? rawCell.trim()
-              : (rawCell?.raw_symbol || "").trim();
+              : (rawCell?.s ?? rawCell?.raw_symbol ?? "").trim();
           const cellNote =
-            typeof rawCell === "string" ? "" : (rawCell?.note || "").trim();
+            typeof rawCell === "string"
+              ? ""
+              : (rawCell?.n ?? rawCell?.note ?? "").trim();
 
           const dateStrList = resolveCellDates(dayLabel, idx);
           if (dateStrList.length === 0) return;
@@ -954,16 +990,18 @@ ${targetRule}
     // パターンB（カレンダー・役割型／週担当表）: 差分抽出結果をマッピング
     if (byPerson.size === 0) {
       for (const a of parsed.assignments || []) {
-        if (!a || !/^\d{4}-\d{2}-\d{2}$/.test(a.date)) continue;
-        const rawName = (a.name || fallbackPersonName).trim();
+        const aDate = a?.d ?? a?.date ?? "";
+        if (!a || !/^\d{4}-\d{2}-\d{2}$/.test(aDate)) continue;
+        const rawName = (a.p ?? a.name ?? fallbackPersonName).trim();
         const parenInName = rawName.match(/[（(][^）)]+[）)]/);
         const cleanName =
           rawName.replace(/\s*[（(][^）)]*[）)]\s*/g, "").trim() ||
           fallbackPersonName;
+        const aRole = a.r ?? a.role ?? "";
         const roleWithParen =
-          parenInName && a.role && !a.role.includes(parenInName[0])
-            ? `${a.role}${parenInName[0]}`
-            : a.role || "";
+          parenInName && aRole && !aRole.includes(parenInName[0])
+            ? `${aRole}${parenInName[0]}`
+            : aRole || "";
 
         const [parsedStart, parsedEnd] = extractTimeRange(roleWithParen);
         const applied = applySymbolMaster(
@@ -971,11 +1009,11 @@ ${targetRule}
           roleWithParen,
           parsedStart,
           parsedEnd,
-          Boolean(a.is_off) || isOffKeyword(roleWithParen),
+          Boolean(a.o ?? a.is_off) || isOffKeyword(roleWithParen),
           symbolMasters
         );
 
-        const rawAssignNote = (a.note || "").trim();
+        const rawAssignNote = (a.n ?? a.note ?? "").trim();
         const assignNote =
           rawAssignNote ||
           (/休み希望|年休|希望休|有給|代休|振休|リフ|半休|午前休|午後休|会議|カンファ|勉強会|出張|学会|研修/.test(
@@ -985,8 +1023,8 @@ ${targetRule}
             : "");
         const list = byPerson.get(cleanName) || [];
         list.push({
-          date: a.date,
-          dayOfWeek: getDayOfWeekJa(a.date),
+          date: aDate,
+          dayOfWeek: getDayOfWeekJa(aDate),
           rawText: roleWithParen,
           ...applied,
           ...(assignNote ? { note: assignNote } : {}),
@@ -1065,6 +1103,11 @@ ${targetRule}
           : {}),
         detectedPeople,
       } as ExtractedScheduleResult,
+      meta: {
+        model: usedModelName,
+        elapsedMs: Date.now() - requestStartedAt,
+        speedMode: isFastMode ? "fast" : "accurate",
+      },
     });
   } catch (err: any) {
     console.error("Gemini analyze error:", err);

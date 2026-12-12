@@ -49,17 +49,53 @@ export default function MatrixCropEditor({
   const imgContainerRef = useRef<HTMLDivElement | null>(null);
   const skipNextRemoteSaveRef = useRef<boolean>(true);
 
+  const downscaleForDetect = (dataUrl: string, maxSide = 800): Promise<string> =>
+    new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        let w = img.naturalWidth || img.width;
+        let h = img.naturalHeight || img.height;
+        if (!w || !h || (w <= maxSide && h <= maxSide)) {
+          resolve(dataUrl);
+          return;
+        }
+        if (w >= h) {
+          h = Math.round((h * maxSide) / w);
+          w = maxSide;
+        } else {
+          w = Math.round((w * maxSide) / h);
+          h = maxSide;
+        }
+        const c = document.createElement("canvas");
+        c.width = w;
+        c.height = h;
+        const ctx = c.getContext("2d");
+        if (!ctx) {
+          resolve(dataUrl);
+          return;
+        }
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(c.toDataURL("image/jpeg", 0.72));
+      };
+      img.onerror = () => resolve(dataUrl);
+      img.src = dataUrl;
+    });
+
   const handleAutoDetectRows = async () => {
     if (!imageDataUrl) return;
     setDetecting(true);
     setDetectError(null);
     try {
+      // 行位置のY座標検出だけなので長辺800pxに軽量化して高速化
+      const lightImage = await downscaleForDetect(imageDataUrl, 800);
       const res = await fetch("/api/analyze-shift", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           mode: "detectMatrixRows",
-          imageBase64: imageDataUrl,
+          imageBase64: lightImage,
           mimeType: "image/jpeg",
           customApiKey,
           targetPersonHint: targetPersonKey,
