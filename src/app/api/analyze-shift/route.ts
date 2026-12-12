@@ -86,7 +86,14 @@ export async function POST(request: Request) {
       Array.isArray(incomingSymbolMasters) && incomingSymbolMasters.length > 0
         ? incomingSymbolMasters
         : DEFAULT_SYMBOLS;
-    const apiKey = (customApiKey || process.env.GEMINI_API_KEY || "").trim();
+    const apiKey = (customApiKey || process.env.GEMINI_API_KEY || "")
+      .replace(/[\r\n\t\s"']/g, "")
+      .trim();
+    const safeMimeType = /^image\/(jpeg|jpg|png|webp|gif|heic|heif)$/i.test(
+      mimeType || ""
+    )
+      ? mimeType
+      : "image/jpeg";
 
     if (!imageBase64) {
       return NextResponse.json(
@@ -150,7 +157,7 @@ export async function POST(request: Request) {
                   { text: detectPrompt },
                   {
                     inlineData: {
-                      mimeType: mimeType || "image/jpeg",
+                      mimeType: safeMimeType,
                       data: base64CleanDetect,
                     },
                   },
@@ -537,7 +544,7 @@ ${targetRule}
                   { text: prompt },
                   {
                     inlineData: {
-                      mimeType: mimeType || "image/jpeg",
+                      mimeType: safeMimeType,
                       data: base64Clean,
                     },
                   },

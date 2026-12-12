@@ -732,10 +732,18 @@ export default function HomePage() {
         usedModel = cached.model || "cache";
         fromCache = true;
       } else {
-        const imageBase64 =
+        let imageBase64 =
           ocrSpeedMode === "fast" && !useCropped
             ? await downscaleDataUrlForFastMode(rawImageBase64, 1440, 0.82)
             : rawImageBase64;
+        // Vercel Serverless Functions のリクエスト上限(4.5MB)を超えないよう自動圧縮
+        if (imageBase64.length > 3_500_000) {
+          imageBase64 = await downscaleDataUrlForFastMode(
+            imageBase64,
+            1600,
+            0.82
+          );
+        }
         const res = await fetch("/api/analyze-shift", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -751,9 +759,24 @@ export default function HomePage() {
             symbolMasters: db?.symbolMasters || DEFAULT_SYMBOLS,
           }),
         });
-        const data = await res.json();
+        const rawText = await res.text();
+        let data: any = {};
+        try {
+          data = rawText ? JSON.parse(rawText) : {};
+        } catch {
+          if (res.status === 413) {
+            setAnalyzeError(
+              "画像サイズが大きすぎます（413）。切り出しモードを使うか、もう少し小さい画像でお試しください。"
+            );
+          } else {
+            setAnalyzeError(
+              `サーバーから不正な応答が返りました（HTTP ${res.status}）: ${rawText.slice(0, 100)}`
+            );
+          }
+          return;
+        }
         if (!res.ok) {
-          setAnalyzeError(data.error || "解析に失敗しました");
+          setAnalyzeError(data.error || `解析に失敗しました（HTTP ${res.status}）`);
           return;
         }
         result = data.result;
