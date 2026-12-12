@@ -90,7 +90,11 @@ export default function MatrixCropEditor({
     try {
       // 行位置のY座標検出だけなので長辺800pxに軽量化して高速化
       const lightImage = await downscaleForDetect(imageDataUrl, 800);
-      const res = await fetch("/api/analyze-shift", {
+      const apiUrl = new URL(
+        "/api/analyze-shift",
+        window.location.origin
+      ).toString();
+      const res = await fetch(apiUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -101,7 +105,14 @@ export default function MatrixCropEditor({
           targetPersonHint: targetPersonKey,
         }),
       });
-      const data = await res.json();
+      const rawText = await res.text();
+      let data: any = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        setDetectError(`自動検出の応答エラー（HTTP ${res.status}）`);
+        return;
+      }
       if (!res.ok || !data.ranges) {
         setDetectError(data.error || "自動検出に失敗しました");
         return;

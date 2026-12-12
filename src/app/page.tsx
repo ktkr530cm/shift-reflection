@@ -720,6 +720,7 @@ export default function HomePage() {
     const startedAt = performance.now();
     setAnalyzingKind(kind);
     setAnalyzeError(null);
+    let currentStep = "初期化";
     try {
       const cacheKey = buildOcrCacheKey(rawImageBase64, kind, useCropped);
       const cached = ocrCacheRef.current.get(cacheKey);
@@ -732,6 +733,7 @@ export default function HomePage() {
         usedModel = cached.model || "cache";
         fromCache = true;
       } else {
+        currentStep = "画像圧縮";
         let imageBase64 =
           ocrSpeedMode === "fast" && !useCropped
             ? await downscaleDataUrlForFastMode(rawImageBase64, 1440, 0.82)
@@ -740,11 +742,16 @@ export default function HomePage() {
         if (imageBase64.length > 3_500_000) {
           imageBase64 = await downscaleDataUrlForFastMode(
             imageBase64,
-            1600,
-            0.82
+            1440,
+            0.78
           );
         }
-        const res = await fetch("/api/analyze-shift", {
+        currentStep = "API送信";
+        const apiUrl = new URL(
+          "/api/analyze-shift",
+          window.location.origin
+        ).toString();
+        const res = await fetch(apiUrl, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -759,6 +766,7 @@ export default function HomePage() {
             symbolMasters: db?.symbolMasters || DEFAULT_SYMBOLS,
           }),
         });
+        currentStep = `応答読込(HTTP ${res.status})`;
         const rawText = await res.text();
         let data: any = {};
         try {
@@ -770,7 +778,7 @@ export default function HomePage() {
             );
           } else {
             setAnalyzeError(
-              `サーバーから不正な応答が返りました（HTTP ${res.status}）: ${rawText.slice(0, 100)}`
+              `サーバーから不正な応答が返りました（HTTP ${res.status}）: ${rawText.slice(0, 120)}`
             );
           }
           return;
@@ -779,6 +787,7 @@ export default function HomePage() {
           setAnalyzeError(data.error || `解析に失敗しました（HTTP ${res.status}）`);
           return;
         }
+        currentStep = "結果反映";
         result = data.result;
         usedModel = data.meta?.model || "";
         if (result?.detectedPeople?.length > 0) {
@@ -862,7 +871,9 @@ export default function HomePage() {
         setAnalyzeError("画像からスタッフ名やシフトを読み取れませんでした。");
       }
     } catch (err: any) {
-      setAnalyzeError(err.message || "通信エラーが発生しました");
+      setAnalyzeError(
+        `[${currentStep}] ${err?.message || "通信エラーが発生しました"}`
+      );
     } finally {
       setAnalyzingKind(null);
     }
