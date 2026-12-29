@@ -138,8 +138,9 @@ export async function POST(request: Request) {
         required: ["header_ymin", "header_ymax", "row_ymin", "row_ymax"],
       };
       const detectModels = [
-        "gemini-2.5-flash-lite",
-        "gemini-2.5-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash",
+        "gemini-3.8-flash-lite",
       ];
       let detectRes: any = null;
       let detectLastErr: any = null;
@@ -481,10 +482,10 @@ ${targetRule}
         : ["layout", "year", "month"],
     };
 
-    // Vercel Hobby(10秒制限)で504タイムアウトしないよう、高速モデル優先＆無駄な404/リトライ待機を排除
+    // 現行の高速モデル（gemini-3.5-flash-lite / gemini-3.5-flash）を最優先で使用
     const candidateModels = isFastMode
-      ? ["gemini-2.5-flash-lite", "gemini-2.5-flash"]
-      : ["gemini-2.5-flash", "gemini-2.5-flash-lite"];
+      ? ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.8-flash-lite"]
+      : ["gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.8-flash"];
 
     let response: any = null;
     let usedModelName = "";
