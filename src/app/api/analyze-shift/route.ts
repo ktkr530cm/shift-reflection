@@ -10,6 +10,7 @@ import { getDayOfWeekJa } from "@/lib/holidays";
 import { ExtractedScheduleResult, ShiftSymbolMaster } from "@/types/shift";
 
 export const maxDuration = 60;
+export const dynamic = "force-dynamic";
 
 function applySymbolMaster(
   rawText: string,
@@ -65,9 +66,61 @@ function applySymbolMaster(
 }
 
 export async function POST(request: Request) {
+  let body: any;
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json(
+      { error: "リクエスト形式が不正です。" },
+      { status: 400 }
+    );
+  }
+
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream({
+    async start(controller) {
+      // 先頭にJSON空白を即時送信してTTFBを最小化し、Vercelの10秒504タイムアウトを回避
+      controller.enqueue(encoder.encode(" "));
+      const heartbeat = setInterval(() => {
+        try {
+          controller.enqueue(encoder.encode(" "));
+        } catch {
+          // ignore if already closed
+        }
+      }, 2000);
+      try {
+        const innerRes = await executeAnalyzeShift(body);
+        const text = await innerRes.text();
+        controller.enqueue(encoder.encode(text));
+      } catch (err: any) {
+        controller.enqueue(
+          encoder.encode(
+            JSON.stringify({
+              error: `画像の解析中にエラーが発生しました: ${String(
+                err?.message || "不明なエラー"
+              )}`,
+            })
+          )
+        );
+      } finally {
+        clearInterval(heartbeat);
+        controller.close();
+      }
+    },
+  });
+
+  return new Response(stream, {
+    status: 200,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+    },
+  });
+}
+
+async function executeAnalyzeShift(body: any) {
   const requestStartedAt = Date.now();
   try {
-    const body = await request.json();
     const {
       imageBase64,
       mimeType,
@@ -484,9 +537,9 @@ ${targetRule}
         : ["layout", "year", "month"],
     };
 
-    // 精度重視で gemini-3.5-flash を最優先（フォールバックに gemini-3.8-flash / gemini-3.5-flash-lite）
+    // ⚡高速: gemini-3.5-flash-lite + HIGH解像度（数秒）、🎯高精度: gemini-3.5-flash + HIGH解像度
     const candidateModels = isFastMode
-      ? ["gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.8-flash"]
+      ? ["gemini-3.5-flash-lite", "gemini-3.5-flash"]
       : ["gemini-3.5-flash", "gemini-3.8-flash", "gemini-3.5-flash-lite"];
 
     let response: any = null;

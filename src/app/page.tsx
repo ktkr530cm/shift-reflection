@@ -783,7 +783,7 @@ export default function HomePage() {
           }
           return;
         }
-        if (!res.ok) {
+        if (!res.ok || data.error) {
           setAnalyzeError(data.error || `解析に失敗しました（HTTP ${res.status}）`);
           return;
         }
