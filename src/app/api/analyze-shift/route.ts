@@ -138,10 +138,8 @@ export async function POST(request: Request) {
         required: ["header_ymin", "header_ymax", "row_ymin", "row_ymax"],
       };
       const detectModels = [
-        "gemini-2.5-flash",
         "gemini-2.5-flash-lite",
-        "gemini-3.8-flash",
-        "gemini-3.8-flash-lite",
+        "gemini-2.5-flash",
       ];
       let detectRes: any = null;
       let detectLastErr: any = null;
@@ -483,13 +481,10 @@ ${targetRule}
         : ["layout", "year", "month"],
     };
 
-    // 高速・高精度バランス：安定かつ高速な gemini-2.5-flash を優先
-    const candidateModels = [
-      "gemini-2.5-flash",
-      "gemini-2.5-flash-lite",
-      "gemini-3.8-flash",
-      "gemini-3.8-flash-lite",
-    ];
+    // Vercel Hobby(10秒制限)で504タイムアウトしないよう、高速モデル優先＆無駄な404/リトライ待機を排除
+    const candidateModels = isFastMode
+      ? ["gemini-2.5-flash-lite", "gemini-2.5-flash"]
+      : ["gemini-2.5-flash", "gemini-2.5-flash-lite"];
 
     let response: any = null;
     let usedModelName = "";
@@ -523,15 +518,9 @@ ${targetRule}
                   : ThinkingLevel.MEDIUM,
               };
             } else if (useThinkingBudget) {
-              // 高速モード: 切り出し画像は思考0で最速化、全体画像は256。高精度モード: 1024(週担当は512)
+              // Vercel Hobby 10秒制限内に確実に収めるため fast=0, accurate=256 に抑制
               config.thinkingConfig = {
-                thinkingBudget: isFastMode
-                  ? isMatrixCropped
-                    ? 0
-                    : 256
-                  : scheduleKind === "weekly"
-                    ? 512
-                    : 1024,
+                thinkingBudget: isFastMode ? 0 : 256,
               };
             }
           }
@@ -615,40 +604,8 @@ ${targetRule}
     };
 
     for (const modelName of candidateModels) {
-      const maxAttempts = modelName === "gemini-2.5-flash" ? 2 : 1;
-      response = await tryGenerateWithModel(modelName, maxAttempts);
+      response = await tryGenerateWithModel(modelName, 1);
       if (response) break;
-    }
-
-    // 上記候補がすべて503/404だった場合、APIキーで利用可能な別のGeminiモデルを動的に探して試行
-    if (!response) {
-      try {
-        const pager = await ai.models.list();
-        const dynamicModels: string[] = [];
-        for await (const m of pager) {
-          const id = (m.name || "").replace(/^models\//, "");
-          const supportsGen =
-            !m.supportedActions ||
-            m.supportedActions.includes("generateContent");
-          if (
-            supportsGen &&
-            id.includes("gemini") &&
-            id.includes("flash") &&
-            !id.includes("tts") &&
-            !id.includes("image") &&
-            !id.includes("1.5") &&
-            !candidateModels.includes(id)
-          ) {
-            dynamicModels.push(id);
-          }
-        }
-        for (const dynModel of dynamicModels.slice(0, 5)) {
-          response = await tryGenerateWithModel(dynModel, 1);
-          if (response) break;
-        }
-      } catch {
-        // モデル一覧取得に失敗した場合は無視して元のエラーを返す
-      }
     }
 
     if (!response) {
