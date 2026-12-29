@@ -1,16 +1,56 @@
 import { NextResponse } from "next/server";
-import {
-  GoogleGenAI,
-  MediaResolution,
-  ThinkingLevel,
-  Type,
-} from "@google/genai";
 import { DEFAULT_MEMBERS, DEFAULT_SYMBOLS } from "@/lib/defaultData";
 import { getDayOfWeekJa } from "@/lib/holidays";
 import { ExtractedScheduleResult, ShiftSymbolMaster } from "@/types/shift";
 
-export const maxDuration = 60;
+// Edge Runtime + ストリーミングにより Vercel Hobby の10秒制限(504)を完全回避（最大300秒・コールドスタート0ms）
+export const runtime = "edge";
 export const dynamic = "force-dynamic";
+
+const Type = {
+  OBJECT: "OBJECT",
+  ARRAY: "ARRAY",
+  STRING: "STRING",
+  INTEGER: "INTEGER",
+  BOOLEAN: "BOOLEAN",
+} as const;
+
+const MediaResolution = {
+  MEDIA_RESOLUTION_HIGH: "MEDIA_RESOLUTION_HIGH",
+  MEDIA_RESOLUTION_MEDIUM: "MEDIA_RESOLUTION_MEDIUM",
+} as const;
+
+const ThinkingLevel = {
+  LOW: "LOW",
+  MEDIUM: "MEDIUM",
+} as const;
+
+async function callGeminiRest(
+  apiKey: string,
+  modelName: string,
+  contents: any[],
+  generationConfig: Record<string, any>
+): Promise<{ text: string }> {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    modelName
+  )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ contents, generationConfig }),
+  });
+  const raw = await res.text();
+  if (!res.ok) {
+    throw new Error(raw || `HTTP ${res.status}`);
+  }
+  const json = JSON.parse(raw);
+  const parts = json?.candidates?.[0]?.content?.parts || [];
+  const text = parts
+    .filter((p: any) => !p?.thought && typeof p?.text === "string")
+    .map((p: any) => p.text)
+    .join("");
+  return { text: text || "{}" };
+}
 
 function applySymbolMaster(
   rawText: string,
@@ -166,7 +206,6 @@ async function executeAnalyzeShift(body: any) {
       );
     }
 
-    const ai = new GoogleGenAI({ apiKey });
     const trimmedHint = (targetPersonHint || "").trim();
 
     // マトリクス切り出し用のY座標自動検出モード（高速・軽量）
@@ -200,9 +239,10 @@ async function executeAnalyzeShift(body: any) {
 
       const tryDetect = async (modelName: string) => {
         try {
-          return await ai.models.generateContent({
-            model: modelName,
-            contents: [
+          return await callGeminiRest(
+            apiKey,
+            modelName,
+            [
               {
                 role: "user",
                 parts: [
@@ -216,15 +256,15 @@ async function executeAnalyzeShift(body: any) {
                 ],
               },
             ],
-            config: {
+            {
               temperature: 0,
               responseMimeType: "application/json",
               responseSchema: detectSchema,
               ...(modelName.includes("2.5")
                 ? { thinkingConfig: { thinkingBudget: 0 } }
                 : {}),
-            },
-          });
+            }
+          );
         } catch (err: any) {
           detectLastErr = err;
           const msg = String(err?.message || "");
@@ -242,27 +282,6 @@ async function executeAnalyzeShift(body: any) {
       for (const m of detectModels) {
         detectRes = await tryDetect(m);
         if (detectRes) break;
-      }
-
-      if (!detectRes) {
-        try {
-          const pager = await ai.models.list();
-          for await (const m of pager) {
-            const id = (m.name || "").replace(/^models\//, "");
-            if (
-              id.includes("gemini") &&
-              id.includes("flash") &&
-              !id.includes("tts") &&
-              !id.includes("image") &&
-              !detectModels.includes(id)
-            ) {
-              detectRes = await tryDetect(id);
-              if (detectRes) break;
-            }
-          }
-        } catch {
-          // ignore
-        }
       }
 
       if (!detectRes) {
@@ -577,9 +596,10 @@ ${targetRule}
               };
             }
           }
-          const res = await ai.models.generateContent({
-            model: modelName,
-            contents: [
+          const res = await callGeminiRest(
+            apiKey,
+            modelName,
+            [
               {
                 role: "user",
                 parts: [
@@ -593,8 +613,8 @@ ${targetRule}
                 ],
               },
             ],
-            config,
-          });
+            config
+          );
           usedModelName = modelName;
           return res;
         } catch (err: any) {
