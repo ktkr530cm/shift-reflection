@@ -292,6 +292,7 @@ export async function POST(request: Request) {
 
 【基準年月】${yearMonth || "2026-12"}${knownSymbolsRule}
 
+【出力キー対応】matrix_rows[].cells の各要素は短縮キーで出力してください：d=真上の日付ヘッダー（例:"1","12/7"）, w=真上の曜日1文字（月〜日）, s=上段メイン記号（空白/グレーは"休み"）, n=下段の小さな備考（下伊那, PC会議, 透析委等。なければ省略）。
 【絶対厳守ルール】
 1. 必ず \`layout: "matrix"\` とし、\`matrix_rows\` に必ず1件（\`name: "${trimmedHint || "対象者"}"\`、左端に氏名が見えればその氏名）を出力してください。\`matrix_rows\` を空にしてはいけません。
 2. 各列について、上段の「週」の下段に書かれている**「期間（開始日〜終了日）」**と、その真下にある**「担当名」**を1対1で正確に照合してください。
@@ -309,6 +310,7 @@ export async function POST(request: Request) {
 
 【基準年月】${yearMonth || "2026-12"}${knownSymbolsRule}
 
+【出力キー対応】matrix_rows[].cells の各要素は短縮キーで出力してください：d=真上の日付ヘッダー（例:"1","12/7"）, w=真上の曜日1文字（月〜日）, s=上段メイン記号（空白/グレーは"休み"）, n=下段の小さな備考（下伊那, PC会議, 透析委等。なければ省略）。
 【絶対厳守ルール】
 1. 必ず \`layout: "matrix"\` とし、\`matrix_rows\` に必ず1件（\`name: "${trimmedHint || "対象者"}"\`、上段ブロックに氏名が見えればその氏名）を出力してください。\`matrix_rows\` を空にしてはいけません。
 2. 上段ブロックの左から右のすべての「日付列」、続けて太い青線の下にある**下段ブロックの左から右のすべての「日付列」（月末31日および翌月1/1〜1/3まで）**について、1列も飛ばさずに \`cells\` 配列へ順番に出力してください（青線で止めないこと！氏名列や空の右余白は除外。上段と下段で16〜18日などが重複していても両方そのまま出力して構いません）。
@@ -482,10 +484,10 @@ ${targetRule}
         : ["layout", "year", "month"],
     };
 
-    // 現行の高速モデル（gemini-3.5-flash-lite / gemini-3.5-flash）を最優先で使用
+    // 精度重視で gemini-3.5-flash を最優先（フォールバックに gemini-3.8-flash / gemini-3.5-flash-lite）
     const candidateModels = isFastMode
-      ? ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.8-flash-lite"]
-      : ["gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.8-flash"];
+      ? ["gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.8-flash"]
+      : ["gemini-3.5-flash", "gemini-3.8-flash", "gemini-3.5-flash-lite"];
 
     let response: any = null;
     let usedModelName = "";
@@ -506,10 +508,7 @@ ${targetRule}
             responseSchema,
           };
           if (useMediaResolutionHigh) {
-            config.mediaResolution =
-              isFastMode && isMatrixCropped
-                ? MediaResolution.MEDIA_RESOLUTION_MEDIUM
-                : MediaResolution.MEDIA_RESOLUTION_HIGH;
+            config.mediaResolution = MediaResolution.MEDIA_RESOLUTION_HIGH;
           }
           if (!modelName.includes("pro")) {
             if (useThinkingLevelMedium && modelName.includes("3.")) {
